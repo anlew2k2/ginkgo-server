@@ -1,0 +1,138 @@
+// MCP tools (docs/mcp.md): each maps one user operation and calls the same handler as REST.
+import { fromJsonSchema, McpServer, type CallToolResult, type JsonSchemaType } from "@modelcontextprotocol/server";
+import { invalidRequest } from "../../domain/errors.ts";
+import { asRecord, asString, type UnknownRecord } from "../../lib/decode.ts";
+import { answerQuestions } from "../../handlers/answers.ts";
+import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
+import { cancelTask, getRun, getRunResult, listRuns, startTask } from "../../handlers/runs.ts";
+import { getSettings, putSettings } from "../../handlers/settings.ts";
+import { createTask, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
+import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate } from "../contract/requests.ts";
+import { CONTRACT_SCHEMA } from "../contract/schemas.generated.ts";
+import { toApiError } from "../contract/responses.ts";
+
+const UUID_SCHEMA = { type: "string", format: "uuid" } as const;
+const SLUG_SCHEMA = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
+const PRIORITY_SCHEMA = { type: "string", enum: ["high", "medium", "low"] } as const;
+const KEY_SCHEMA = { type: "string", minLength: 1, maxLength: 128 } as const;
+
+/** Tool input schemas are local literals; the SDK's JSON Schema type is narrower than `unknown` properties. */
+function objectSchema(properties: Record<string, unknown>, required: readonly string[]): JsonSchemaType {
+  return { type: "object", additionalProperties: false, properties, required: [...required] } as JsonSchemaType;
+}
+
+function success(body: unknown): CallToolResult {
+  const structured = asRecord(body, "tool result");
+  return { content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: { ...structured } };
+}
+
+function failure(error: unknown): CallToolResult {
+  const body = { error: toApiError(error).toBody() };
+  return { content: [{ type: "text", text: JSON.stringify(body) }], isError: true };
+}
+
+async function call(work: () => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    return success(await work());
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+function without(record: UnknownRecord, ...keys: string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+}
+
+function optionalString(record: UnknownRecord, key: string): string | null {
+  return record[key] === undefined ? null : asString(record[key], key);
+}
+
+const WORKFLOW_HINT = "`workflow` is required: a slug from list_workflows.";
+
+/** Builds a fresh stateless MCP server for one request of an authenticated user (S3). */
+export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
+  const server = new McpServer({ name: "ginkgo", version: "1.0.0" });
+  const settingsSchema = CONTRACT_SCHEMA.$defs.SettingsUpdate;
+  const tool = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>): void => {
+    server.registerTool(name, { description, inputSchema: fromJsonSchema(schema) }, async (args: unknown) =>
+      call(async () => run(asRecord(args ?? {}, "arguments"))),
+    );
+  };
+  const empty = objectSchema({}, []);
+
+  tool("list_workflows", "List the workflows a task can use (GET /workflows). The slugs are the valid `workflow` values of create_task.", empty, async () =>
+    listWorkflows(deps),
+  );
+  tool(
+    "create_task",
+    `Create a task (POST /tasks). ${WORKFLOW_HINT}`,
+    objectSchema({ content: { type: "string", minLength: 1 }, workflow: SLUG_SCHEMA, priority: PRIORITY_SCHEMA, idempotency_key: KEY_SCHEMA }, ["content", "workflow"]),
+    async (args) => (await createTask(deps, user, decodeTaskCreate(without(args, "idempotency_key")), optionalString(args, "idempotency_key"))).body,
+  );
+  tool(
+    "list_tasks",
+    "List the caller's tasks, newest first (GET /tasks).",
+    objectSchema({ status: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string" } }, []),
+    async (args) =>
+      listTasks(deps, user, {
+        status: optionalString(args, "status"),
+        limit: typeof args["limit"] === "number" ? args["limit"] : 50,
+        cursor: optionalString(args, "cursor"),
+      }),
+  );
+  tool("get_task", "Get a task with its status, reason and open questions (GET /tasks/{task_id}).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
+    getTask(deps, user, asString(args["task_id"], "task_id")),
+  );
+  tool(
+    "update_task",
+    "Edit content or priority while no run is active; change workflow only before the first run (PATCH /tasks/{task_id}).",
+    objectSchema({ task_id: UUID_SCHEMA, content: { type: "string", minLength: 1 }, priority: PRIORITY_SCHEMA, workflow: SLUG_SCHEMA }, ["task_id"]),
+    async (args) => updateTaskFields(deps, user, asString(args["task_id"], "task_id"), decodeTaskUpdate(without(args, "task_id"))),
+  );
+  tool("start_task", "Start a new run of the task (POST /tasks/{task_id}/start).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
+    startTask(deps, user, asString(args["task_id"], "task_id")),
+  );
+  tool("cancel_task", "Cancel the task's active run (POST /tasks/{task_id}/cancel).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
+    cancelTask(deps, user, asString(args["task_id"], "task_id")),
+  );
+  tool(
+    "answer_questions",
+    "Answer open questions of the task's active run (POST /tasks/{task_id}/answers). idempotency_key replaces the Idempotency-Key header.",
+    objectSchema(
+      {
+        task_id: UUID_SCHEMA,
+        answers: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: objectSchema({ question: { type: "integer", minimum: 1 }, text: { type: "string", minLength: 1 } }, ["question", "text"]),
+        },
+        idempotency_key: KEY_SCHEMA,
+      },
+      ["task_id", "answers", "idempotency_key"],
+    ),
+    async (args) => {
+      const key = optionalString(args, "idempotency_key");
+      if (key === null) throw invalidRequest("idempotency_key is required");
+      const answers = decodeAnswers({ answers: args["answers"] });
+      return (await answerQuestions(deps, user, asString(args["task_id"], "task_id"), answers, key)).body;
+    },
+  );
+  tool("list_runs", "List the runs of a task, newest first (GET /tasks/{task_id}/runs).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
+    listRuns(deps, user, asString(args["task_id"], "task_id")),
+  );
+  tool("get_run", "Get a run with its stages, steps and attempts (GET /runs/{run_id}).", objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]), async (args) =>
+    getRun(deps, user, asString(args["run_id"], "run_id")),
+  );
+  tool("get_run_result", "Get result.md of the run's last closed stage and the delivered branch (GET /runs/{run_id}/result).", objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]), async (args) =>
+    getRunResult(deps, user, asString(args["run_id"], "run_id")),
+  );
+  tool("get_settings", "Get the caller's shared settings (GET /settings).", empty, async () => getSettings(deps, user));
+  tool(
+    "update_settings",
+    "Replace the shared settings; version must equal the stored version (PUT /settings).",
+    objectSchema(settingsSchema.properties, settingsSchema.required),
+    async (args) => putSettings(deps, user, decodeSettingsUpdate(args)),
+  );
+  return server;
+}

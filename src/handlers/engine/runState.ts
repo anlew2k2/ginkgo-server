@@ -1,0 +1,113 @@
+// Run-level state transitions shared by every mutation (protocol §3, §6, §7, §9). Callers hold the run lock.
+import type { RunRecord } from "../../domain/entities.ts";
+import { readySteps } from "../../domain/readiness.ts";
+import type { RunReason } from "../../domain/vocabulary.ts";
+import { findStage, type WorkflowIndex } from "../../domain/workflow.ts";
+import { countRunningAttempts, hasRunningMerge } from "../../repositories/attempts.ts";
+import type { Db } from "../../repositories/db.ts";
+import {
+  abandonPendingMerges,
+  cancelOpenSteps,
+  insertStage,
+  insertSteps,
+  listSteps,
+  setStepStatus,
+  stopRunningStage,
+} from "../../repositories/graph.ts";
+import { closeOpenQuestions, openQuestionsOfRun } from "../../repositories/questions.ts";
+import { lockRun, reserveOrdinals, setRunStatus } from "../../repositories/runs.ts";
+import { findWorkflowVersion } from "../../repositories/workflowVersions.ts";
+import type { Effects } from "../context.ts";
+import { queueNotification } from "../notifications.ts";
+
+export async function workflowIndexOf(db: Db, run: RunRecord): Promise<WorkflowIndex> {
+  const version = await findWorkflowVersion(db, run.workflow_slug, run.workflow_version);
+  if (version === null) throw new Error(`workflow ${run.workflow_slug}/${run.workflow_version} of run ${run.run_id} is not cached`);
+  return version.index;
+}
+
+/** Opens a stage: the stage row RUNNING and its declared steps PENDING (readiness runs at settle). */
+export async function openStage(tx: Db, runId: string, index: WorkflowIndex, stageIndex: number): Promise<void> {
+  const stage = findStage(index, stageIndex);
+  await insertStage(tx, runId, stageIndex, stage.id);
+  const first = await reserveOrdinals(tx, runId, stage.steps.length);
+  await insertSteps(
+    tx,
+    runId,
+    stage.steps.map((step, offset) => ({
+      step_id: `${stage.id}.${step.id}`,
+      stage_index: stageIndex,
+      local_id: step.id,
+      ordinal: first + offset,
+      type: step.type,
+      source: "DECLARED",
+      instruction_step_id: step.id,
+      depends_on: step.depends_on.map((dependency) => `${stage.id}.${dependency}`),
+      writes_code: step.writes_code,
+      actions: step.actions,
+      content: null,
+      resolves_step_id: null,
+    })),
+  );
+}
+
+/** Fails the run: unfinished steps CANCELLED, RUNNING stage FAILED, pending merges ABANDONED, questions closed. */
+export async function failRun(tx: Db, run: RunRecord, reason: RunReason, effects: Effects): Promise<void> {
+  await setRunStatus(tx, run.run_id, "FAILED", reason);
+  await cancelOpenSteps(tx, run.run_id, false);
+  await stopRunningStage(tx, run.run_id, "FAILED");
+  await abandonPendingMerges(tx, run.run_id);
+  await closeOpenQuestions(tx, run.run_id);
+  await queueNotification(tx, effects, { kind: "RUN_FAILED", runId: run.run_id, taskId: run.task_id, detail: `Run failed (${reason})` });
+}
+
+export async function finishRunDone(tx: Db, run: RunRecord, effects: Effects): Promise<void> {
+  await setRunStatus(tx, run.run_id, "DONE");
+  await abandonPendingMerges(tx, run.run_id);
+  await closeOpenQuestions(tx, run.run_id);
+  await queueNotification(tx, effects, { kind: "RUN_DONE", runId: run.run_id, taskId: run.task_id, detail: "Run done" });
+}
+
+async function finishCancel(tx: Db, run: RunRecord, effects: Effects): Promise<void> {
+  if ((await countRunningAttempts(tx, run.run_id)) > 0) return;
+  await setRunStatus(tx, run.run_id, "CANCELLED");
+  await cancelOpenSteps(tx, run.run_id, false);
+  await stopRunningStage(tx, run.run_id, "CANCELLED");
+  await queueNotification(tx, effects, { kind: "RUN_CANCELLED", runId: run.run_id, taskId: run.task_id, detail: "Run cancelled" });
+}
+
+/** Moves PENDING steps of the RUNNING stage to READY when their dependencies are satisfied. */
+export async function applyReadiness(tx: Db, runId: string): Promise<void> {
+  const steps = await listSteps(tx, runId);
+  const pending = steps.filter((step) => step.status === "PENDING");
+  if (pending.length === 0) return;
+  const runningStage = Math.max(...steps.map((step) => step.stage_index));
+  await setStepStatus(tx, runId, readySteps(steps, runningStage), "READY");
+}
+
+/** Run status refresh (protocol §3): WAITING_FOR_HITL when nothing can move and a question is open. */
+async function refreshStatus(tx: Db, run: RunRecord): Promise<void> {
+  const steps = await listSteps(tx, run.run_id);
+  const busy =
+    steps.some((step) => step.status === "READY" || step.status === "RUNNING" || step.merge_state === "PENDING") ||
+    (await hasRunningMerge(tx, run.run_id));
+  const waiting = !busy && (await openQuestionsOfRun(tx, run.run_id)).length > 0;
+  const next = waiting ? "WAITING_FOR_HITL" : "RUNNING";
+  if (next !== run.status) await setRunStatus(tx, run.run_id, next);
+}
+
+/**
+ * After every change: readiness and status refresh for an active run, or CANCELLING → CANCELLED once no attempt
+ * runs. Re-reads the run row (still locked by this transaction).
+ */
+export async function settleRun(tx: Db, runId: string, effects: Effects): Promise<void> {
+  const run = await lockRun(tx, runId);
+  if (run === null) throw new Error(`run ${runId} vanished`);
+  if (run.status === "CANCELLING") {
+    await finishCancel(tx, run, effects);
+    return;
+  }
+  if (run.status !== "RUNNING" && run.status !== "WAITING_FOR_HITL") return;
+  await applyReadiness(tx, runId);
+  await refreshStatus(tx, run);
+}

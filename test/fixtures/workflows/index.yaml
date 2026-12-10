@@ -1,0 +1,5 @@
+workflows:
+  - slug: simple
+    current: v1.0.0
+  - slug: quick
+    current: v1.0.0

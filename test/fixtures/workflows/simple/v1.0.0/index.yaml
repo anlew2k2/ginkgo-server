@@ -1,0 +1,31 @@
+actions: [ask-human]
+stages:
+  - id: intake
+    instruction: stages/intake.md
+    steps:
+      - id: plan
+        type: plan
+        instruction: steps/intake-plan.md
+      - id: check
+        type: task
+        depends_on: [plan]
+        instruction: steps/intake-check.md
+      - id: synthesis
+        type: synthesis
+        instruction: steps/intake-synthesis.md
+        actions: [review]
+  - id: build
+    instruction: stages/build.md
+    steps:
+      - id: plan
+        type: plan
+        instruction: steps/build-plan.md
+      - id: synthesis
+        type: synthesis
+        instruction: steps/build-synthesis.md
+  - id: deliver
+    instruction: stages/deliver.md
+    steps:
+      - id: synthesis
+        type: synthesis
+        instruction: steps/deliver-synthesis.md

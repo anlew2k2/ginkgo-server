@@ -1,7 +1,7 @@
 // Backlog operations (O9): create, list, get, update, and the workflow list.
 import { ApiError, invalidRequest, invalidState, notFound } from "../domain/errors.ts";
 import type { TaskCreateInput, TaskListQuery, TaskUpdateInput } from "../domain/requests.ts";
-import { TASK_STATUSES, type TaskStatus } from "../domain/vocabulary.ts";
+import { TASK_STATUSES } from "../domain/vocabulary.ts";
 import { canonicalJson, sha256Hex } from "../lib/hash.ts";
 import type { Db } from "../repositories/db.ts";
 import { findActiveRunOfTask, hasAnyRun } from "../repositories/runs.ts";
@@ -85,7 +85,7 @@ export async function listTasks(
   const views = await listTaskViews(deps.sql, {
     userId: user.userId,
     taskId: null,
-    status: status satisfies TaskStatus | null,
+    status,
     after: query.cursor === null ? null : decodeCursor(query.cursor),
     limit: query.limit + 1,
   });

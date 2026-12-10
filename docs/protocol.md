@@ -47,7 +47,7 @@ Its hash is `sha256:74b03859c40fa29d9596a87bb34f6ba21749578ffc4243434e2b413d5999
 ### Server use (WF16, WF17)
 
 - Registry: fetched from `W/index.yaml`, cached in memory 60 s. On fetch failure with a cached copy, the stale copy is used.
-- First use of `(slug, version)`: fetch `versions.lock`, the version's `index.yaml`, `README.md` and every file of the set; compute the hash; it must equal the lock line. Store `(slug, version, hash, description, index)` in `workflow_versions`. Any failure while the row does not exist yet: `503 WORKFLOWS_UNAVAILABLE`.
+- First use of `(slug, version)`: fetch `versions.lock`, the version's `index.yaml`, `README.md` and every file of the set; compute the hash; it must equal the lock line. Store `(slug, version, hash, description, index)` in `workflow_versions`. Any failure while the row does not exist yet, including an `index.yaml` that breaks the structural rules (unknown keys, step-type rules, reserved ids, dependency cycles): `503 WORKFLOWS_UNAVAILABLE`.
 - `description` = first paragraph of `README.md`: skip leading blank lines and heading lines (`#`), then join lines until the next blank line, with single spaces.
 
 ## 2. Identity and tenancy
@@ -98,7 +98,7 @@ Step key = `<stage_id>.<local_id>`. Ordinal = creation order within the run (dec
 - *satisfied(d)*: `d` is `DONE` or `NO_OP` and its `merge_state` is `NONE` or `MERGED`; or `d` has `merge_state: CONFLICT` and its latest resolve step is satisfied (recursive). This also covers nodes created after the conflict.
 - synthesis: every other step of the stage is `DONE` or `NO_OP` (an earlier synthesis replaced by replan counts as `DONE`), and no step of the run has `merge_state: PENDING`.
 
-**Plan `DONE`:** add each node as step `<stage>.<node.id>`, `source: PLAN`, `type: task`, `content` = node content, `depends_on` local ids mapped to keys of the same stage. A node id that collides with an existing key: `409 INVALID_STATE`. Reserved local ids, rejected with `400 INVALID_REQUEST`: `lock` (a ref component may not end in `.lock`), and `<declared synthesis id>-<digits>` of the stage (replan ids). A dependency on an unknown id or on a synthesis: `400 INVALID_REQUEST`.
+**Plan `DONE`:** add each node as step `<stage>.<node.id>`, `source: PLAN`, `type: task`, `content` = node content, `depends_on` local ids mapped to keys of the same stage. A node id that collides with an existing key: `409 INVALID_STATE`. Reserved local ids, rejected with `400 INVALID_REQUEST`: `lock` (a ref component may not end in `.lock`), and `<declared synthesis id>-<digits>` of the stage (replan ids). A dependency on an unknown id or on a synthesis, or a dependency cycle among the new nodes: `400 INVALID_REQUEST` (state integrity: such a graph could never finish).
 
 **Synthesis `DONE` with `nodes` (replan, O7):** the synthesis becomes `DONE`; nodes are added with `source: REPLAN`; then a new synthesis `<stage>.<declared synthesis local id>-<r>` with `r = replans_used + 1`, `source: REPLAN`, `instruction_step_id` = declared synthesis id; `replans_used += 1`. The server does not enforce `max_replans` (the worker checks `replans_left`).
 

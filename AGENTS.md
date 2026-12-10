@@ -48,7 +48,8 @@ Layers point downward only; `scripts/check-imports.ts` enforces directions and t
   `src/lib/decode.ts` or the contract decoders. Wrap errors with `{ cause }`. Never log tokens or request bodies.
 - Files at most 512 lines. Pin exact dependency versions.
 - Transactions: only transaction-scoped locks and settings. Every run mutation locks the run row first
-  (`lockRun`), then steps and attempts. Claims pick runs with `FOR UPDATE SKIP LOCKED`. No transaction waits on
+  (`lockRun`), then steps and attempts. Claims pick runs with `FOR UPDATE SKIP LOCKED`, so plain reads must not
+  lock run rows (input reads check the lease lock-free and lock only to expire a lapsed one). No transaction waits on
   network I/O: the workflow site is read before the transaction, webhooks after commit (`handlers/notifications.ts`).
 - Use database time (`clock_timestamp()`) for leases. Lease expiry is lazy (claim, attempt endpoints, reads).
 - Errors that must still commit (a lapsed lease answers 409 after recording `LEASE_LOST`) go through

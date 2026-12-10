@@ -81,7 +81,8 @@ describe("complete: idempotency, closing rules, shape rules and size", () => {
     const unknown = await h.call("POST", `/attempts/00000000-0000-4000-8000-000000000000/heartbeat`, { token: a.worker.token });
     expect(unknown.status).toBe(404);
     const noVersion = await h.call("POST", `/attempts/${work.attempt_id}/heartbeat`, { token: a.worker.token, workerVersion: null });
-    expect(noVersion.status).toBe(401);
+    expect(noVersion.status).toBe(400);
+    expect((await h.call("POST", "/attempts/not-a-uuid/heartbeat", { token: a.worker.token })).status).toBe(400);
     const task = await h.call("GET", `/attempts/${work.attempt_id}/inputs?ref=task`, { token: a.worker.token });
     expect(task.text).toBe("# Build the thing\n\nDetails.");
   });

@@ -2,6 +2,7 @@
 // file set and its hash, and the README description. Decoders take already-parsed YAML values.
 import { createHash } from "node:crypto";
 import { asArray, asBoolean, asRecord, asString, DecodeError, type UnknownRecord } from "../lib/decode.ts";
+import { nodesOnCycles } from "../lib/toposort.ts";
 
 export const SLUG_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 export const VERSION_PATTERN = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -118,8 +119,16 @@ function decodeStage(value: unknown, path: string): DeclaredStage {
     ids.add(step.id);
   }
   const plans = steps.filter((step) => step.type === "plan").length;
+  const synthesis = steps.find((step) => step.type === "synthesis");
   const syntheses = steps.filter((step) => step.type === "synthesis").length;
-  if (syntheses !== 1 || plans > 1) throw new DecodeError(`${path}: a stage needs exactly one synthesis and at most one plan`);
+  if (synthesis === undefined || syntheses !== 1 || plans > 1) {
+    throw new DecodeError(`${path}: a stage needs exactly one synthesis and at most one plan`);
+  }
+  // Reserved local ids (protocol §6): `lock`, and the replan synthesis ids `<synthesis id>-<digits>`.
+  const replanId = new RegExp(`^${synthesis.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-[0-9]+$`);
+  for (const step of steps) {
+    if (step.id === "lock" || replanId.test(step.id)) throw new DecodeError(`${path}: step id ${step.id} is reserved`);
+  }
   for (const step of steps) {
     for (const dependency of step.depends_on) {
       const target = steps.find((candidate) => candidate.id === dependency);
@@ -128,6 +137,8 @@ function decodeStage(value: unknown, path: string): DeclaredStage {
       }
     }
   }
+  const cyclic = nodesOnCycles(new Map(steps.map((step) => [step.id, step.depends_on])));
+  if (cyclic.length > 0) throw new DecodeError(`${path}: depends_on forms a cycle: ${cyclic.join(", ")}`);
   return { id: matching(stage["id"], STAGE_ID_PATTERN, `${path}.id`), instruction: instructionPath(stage["instruction"], `${path}.instruction`), steps };
 }
 

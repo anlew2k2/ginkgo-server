@@ -182,8 +182,11 @@ export async function routeRest(deps: HandlerDeps, request: Request, path: strin
     const match = route.pattern.exec(path);
     if (match === null || route.method !== request.method) continue;
     const id = match[1] ?? "";
-    // A path id that is not a UUID names no resource; not every operation lists 400 in the contract.
-    if (match[1] !== undefined && !UUID.test(id)) throw notFound("resource");
+    // Worker operations answer 400 for a malformed path id; user operations list no 400, and such an id names nothing.
+    if (match[1] !== undefined && !UUID.test(id)) {
+      if (path.startsWith("/attempts/")) throw invalidRequest("the attempt id must be a UUID");
+      throw notFound("resource");
+    }
     if (path !== "/meta") await beforeDb();
     return route.run({ deps, request, url: new URL(request.url), id: id.toLowerCase() });
   }

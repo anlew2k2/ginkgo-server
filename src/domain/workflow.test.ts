@@ -100,6 +100,31 @@ describe("decodeWorkflowIndex", () => {
     expect(() => decodeWorkflowIndex(noSynthesis)).toThrow(/exactly one synthesis/);
   });
 
+  it("rejects reserved declared step ids: lock and <synthesis id>-<digits>", () => {
+    for (const id of ["lock", "synthesis-1", "synthesis-12"]) {
+      const reserved = structuredClone(valid);
+      reserved.stages[0]!.steps.splice(1, 0, { id, type: "task", instruction: "steps/x.md" } as (typeof valid.stages)[0]["steps"][0]);
+      expect(() => decodeWorkflowIndex(reserved)).toThrow(/reserved/);
+    }
+    const allowed = structuredClone(valid);
+    allowed.stages[0]!.steps.splice(1, 0, { id: "synthesis-x", type: "task", instruction: "steps/x.md" } as (typeof valid.stages)[0]["steps"][0]);
+    expect(() => decodeWorkflowIndex(allowed)).not.toThrow();
+  });
+
+  it("rejects dependency cycles among declared steps", () => {
+    const cyclic = structuredClone(valid);
+    cyclic.stages[0]!.steps.splice(
+      1,
+      1,
+      { id: "a", type: "task", depends_on: ["b"], instruction: "steps/a.md" } as (typeof valid.stages)[0]["steps"][0],
+      { id: "b", type: "task", depends_on: ["a"], instruction: "steps/b.md" } as (typeof valid.stages)[0]["steps"][0],
+    );
+    expect(() => decodeWorkflowIndex(cyclic)).toThrow(/cycle/);
+    const selfLoop = structuredClone(valid);
+    selfLoop.stages[0]!.steps[1]!.depends_on = ["lint"];
+    expect(() => decodeWorkflowIndex(selfLoop)).toThrow(/cycle/);
+  });
+
   it("checks safe relative paths", () => {
     expect(isSafeRelativePath("steps/a.md")).toBe(true);
     expect(isSafeRelativePath("/etc/passwd")).toBe(false);

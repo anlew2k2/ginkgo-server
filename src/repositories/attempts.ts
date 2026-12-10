@@ -39,6 +39,14 @@ export async function findAttemptOwner(db: Db, attemptId: string): Promise<{ run
   return { run_id: asString(row["run_id"], "attempts.run_id"), worker_id: typeof workerId === "string" ? workerId : null };
 }
 
+/** The attempt without locks; `lease_passed` uses database time. */
+export async function findAttempt(db: Db, attemptId: string): Promise<AttemptRecord | null> {
+  const rows = await db<DbRow[]>`select a.*, a.lease_expires_at <= clock_timestamp() as lease_passed from attempts a
+    where a.attempt_id = ${attemptId}`;
+  const row = rows[0];
+  return row === undefined ? null : decodeAttempt(row);
+}
+
 export async function lockAttempt(db: Db, attemptId: string): Promise<AttemptRecord | null> {
   const rows = await db<DbRow[]>`select a.*, a.lease_expires_at <= clock_timestamp() as lease_passed from attempts a
     where a.attempt_id = ${attemptId} for update`;

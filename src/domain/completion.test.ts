@@ -72,6 +72,12 @@ describe("checkNodes", () => {
     expect(codeOf(() => checkNodes([node("a", ["synthesis"])], context))).toBe("INVALID_REQUEST");
   });
 
+  it("rejects dependency cycles among new nodes with 400", () => {
+    expect(codeOf(() => checkNodes([node("a", ["b"]), node("b", ["a"])], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([node("a", ["a"])], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([node("a", ["c"]), node("b", ["a"]), node("c", ["b", "plan"])], context))).toBe("INVALID_REQUEST");
+  });
+
   it("rejects a collision with an existing key with 409 and accepts valid graphs", () => {
     expect(codeOf(() => checkNodes([node("x")], context))).toBe("INVALID_STATE");
     expect(codeOf(() => checkNodes([node("a", ["plan", "x", "b"]), node("b")], context))).toBeNull();

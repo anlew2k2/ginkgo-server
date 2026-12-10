@@ -1,16 +1,18 @@
 // GET /attempts/{id}/inputs?ref= (O2, X2): only refs listed in the claim, only while the lease is held.
 import { notFound } from "../../domain/errors.ts";
 import { renderAttempts, renderTranscript } from "../../domain/inputs.ts";
-import { earlierAttempts } from "../../repositories/attempts.ts";
-import type { Tx } from "../../repositories/db.ts";
+import type { AttemptRecord } from "../../domain/entities.ts";
+import { earlierAttempts, findAttempt } from "../../repositories/attempts.ts";
+import type { Db } from "../../repositories/db.ts";
 import { findStep, listStages, listSteps, stepResult } from "../../repositories/graph.ts";
 import { questionsOfRun } from "../../repositories/questions.ts";
+import { findRun } from "../../repositories/runs.ts";
 import { findTask } from "../../repositories/tasks.ts";
 import type { HandlerDeps, WorkerCaller } from "../context.ts";
 import { committedError, ok, transact } from "../transaction.ts";
-import { checkLease, lockOwnedAttempt, type LockedAttempt } from "./attemptAccess.ts";
+import { checkLease, leaseLost, lockOwnedAttempt } from "./attemptAccess.ts";
 
-async function render(tx: Tx, { run, attempt }: LockedAttempt, ref: string): Promise<string> {
+async function render(tx: Db, run: { run_id: string; task_id: string }, attempt: AttemptRecord, ref: string): Promise<string> {
   if (ref === "task") {
     const task = await findTask(tx, run.task_id);
     return task?.content ?? "";
@@ -38,12 +40,25 @@ async function render(tx: Tx, { run, attempt }: LockedAttempt, ref: string): Pro
   return "";
 }
 
+/**
+ * Reads take no run lock while the lease is live, so they never make claims skip the run or queue behind heartbeats.
+ * Only a lapsed lease goes through the locked path that expires the attempt (and answers 409 LEASE_LOST).
+ */
 export async function readInput(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, ref: string): Promise<string> {
-  return transact(deps, "read-input", async (tx, effects) => {
-    const locked = await lockOwnedAttempt(tx, worker, attemptId);
-    const lost = await checkLease(tx, locked, effects);
-    if (lost !== null) return committedError(lost);
-    if (!locked.attempt.input_refs.includes(ref)) throw notFound("input");
-    return ok(await render(tx, locked, ref));
-  });
+  const attempt = await findAttempt(deps.sql, attemptId);
+  if (attempt === null || attempt.worker_id !== worker.workerId) throw notFound("attempt");
+  if (attempt.status !== "RUNNING") throw leaseLost();
+  if (attempt.lease_passed) {
+    return transact(deps, "read-input", async (tx, effects) => {
+      const locked = await lockOwnedAttempt(tx, worker, attemptId);
+      const lost = await checkLease(tx, locked, effects);
+      if (lost !== null) return committedError(lost);
+      if (!locked.attempt.input_refs.includes(ref)) throw notFound("input");
+      return ok(await render(tx, locked.run, locked.attempt, ref));
+    });
+  }
+  if (!attempt.input_refs.includes(ref)) throw notFound("input");
+  const run = await findRun(deps.sql, attempt.run_id);
+  if (run === null) throw notFound("attempt");
+  return render(deps.sql, run, attempt, ref);
 }

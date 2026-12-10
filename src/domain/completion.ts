@@ -1,4 +1,5 @@
 // Shape rules of `complete` (protocol §8) and plan/replan node rules (protocol §6). Pure: callers pass the context.
+import { nodesOnCycles } from "../lib/toposort.ts";
 import { ApiError, invalidRequest } from "./errors.ts";
 import type { CompletionInput, NodeInput } from "./requests.ts";
 import type { AttemptKind, StepType } from "./vocabulary.ts";
@@ -49,7 +50,7 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Rejects reserved, duplicate and colliding ids and dependencies on unknown steps or on a synthesis. */
+/** Rejects reserved, duplicate and colliding ids, dependencies on unknown steps or on a synthesis, and cycles. */
 export function checkNodes(nodes: readonly NodeInput[], context: NodeContext): void {
   const replanId = new RegExp(`^${escapeRegExp(context.synthesisLocalId)}-[0-9]+$`);
   const ids = new Set<string>();
@@ -72,4 +73,7 @@ export function checkNodes(nodes: readonly NodeInput[], context: NodeContext): v
       if (type === "synthesis") throw invalidRequest(`node ${node.id} may not depend on synthesis ${dependency}`);
     }
   }
+  // Existing steps never depend on new nodes, so only edges between new nodes can close a cycle.
+  const cyclic = nodesOnCycles(new Map(nodes.map((node) => [node.id, node.depends_on.filter((dependency) => ids.has(dependency))])));
+  if (cyclic.length > 0) throw invalidRequest(`node dependencies form a cycle: ${cyclic.join(", ")}`);
 }

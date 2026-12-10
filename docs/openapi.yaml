@@ -1,0 +1,1148 @@
+openapi: 3.1.0
+info:
+  title: Ginkgo server API
+  version: "1.0"
+  description: |
+    Contract between `ginkgo-server`, its users (REST and MCP) and `ginkgo-worker`.
+    Spec: `adrs/harness-sdlc/personal-agentic-software-factory/v3/` (operations.md, workflows.md, decisions.md).
+    Terms follow T1: Task → Workflow → Run → Stage → Step → Action.
+
+    Conventions:
+    - Every path is under `/api/v1`. Every request except `GET /meta` carries
+      `Authorization: Bearer <token>`: `gk_u_…` for users, `gk_w_…` for workers (X1).
+      Worker requests also carry `X-WORKER-VERSION`.
+    - Field names are snake_case. Timestamps are RFC 3339 UTC strings.
+    - Errors use the `Error` body with a stable `code`.
+    - The server trusts worker decisions (A1). It validates only request shape and the state machine.
+    - Step keys are `<stage_id>.<local_id>` and unique within a run. Engine-generated keys:
+      replan synthesis `<stage>.<synthesis-id>-<r>`, merge conflict `<stage>.<node>.resolve-<n>`.
+servers:
+  - url: /api/v1
+tags:
+  - name: meta
+  - name: user
+    description: Called by users over REST; each operation has an MCP tool (docs/mcp.md).
+  - name: worker
+    description: Called by `ginkgo-worker` only.
+security:
+  - bearer: []
+
+paths:
+  /meta:
+    get:
+      tags: [meta, worker]
+      operationId: getMeta
+      security: []
+      summary: API version, server commit and the published workflows URL (C4, WF18).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Meta" }
+
+  /workflows:
+    get:
+      tags: [user]
+      operationId: listWorkflows
+      summary: Workflows a task can choose (WF11). Description is the first paragraph of README.md of `current`.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflows]
+                properties:
+                  workflows:
+                    type: array
+                    items: { $ref: "#/components/schemas/WorkflowSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /tasks:
+    post:
+      tags: [user]
+      operationId: createTask
+      summary: Create a task. `workflow` is required; an unknown slug returns 400 WORKFLOW_UNKNOWN with `details.slugs`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskCreate" }
+      responses:
+        "201":
+          description: Created (or the replay of an earlier request with the same Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [user]
+      operationId: listTasks
+      summary: The caller's tasks, newest first.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/TaskStatus" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks, next_cursor]
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: "#/components/schemas/Task" }
+                  next_cursor: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /tasks/{task_id}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [user]
+      operationId: getTask
+      summary: Task with derived status, reason and open questions.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [user]
+      operationId: updateTask
+      summary: |
+        Edit content or priority while no run is active; change `workflow` only while the task has no run at all.
+        Otherwise 409 INVALID_STATE (K3, WF1).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{task_id}/start:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      tags: [user]
+      operationId: startTask
+      summary: |
+        From TODO, FAILED or CANCELLED: create a new run from scratch, pin `(workflow_slug, current, hash)` and
+        the limits from shared settings, and create the declared steps of the first stage (O10, O11).
+        DONE or an active run returns 409 INVALID_STATE. Workflow structure unavailable returns 503 WORKFLOWS_UNAVAILABLE.
+      responses:
+        "201":
+          description: Run created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /tasks/{task_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      tags: [user]
+      operationId: cancelTask
+      summary: |
+        Move the active run to CANCELLING; it becomes CANCELLED once no attempt is running (O3).
+        A task without an active run returns 409 INVALID_STATE. Cancelling an already CANCELLING run is a no-op.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{task_id}/answers:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      tags: [user]
+      operationId: answerQuestions
+      summary: |
+        Answer one or more open questions of the task's active run (O6). Each answer is handled on its own:
+        a question that is not open gets `status: 409` in its result; the others still apply.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyRequired"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [question, text]
+                    properties:
+                      question: { type: integer, minimum: 1, description: Task-scoped question number }
+                      text: { type: string, minLength: 1, maxLength: 65536 }
+      responses:
+        "200":
+          description: Per-answer results
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [question, status]
+                      properties:
+                        question: { type: integer }
+                        status: { type: integer, enum: [200, 409], description: "200 accepted, 409 not open" }
+                        error: { $ref: "#/components/schemas/ErrorBody" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /tasks/{task_id}/runs:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [user]
+      operationId: listRuns
+      summary: Runs of a task, newest first.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /runs/{run_id}:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [user]
+      operationId: getRun
+      summary: Run with its stages, step graph and attempts.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /runs/{run_id}/result:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [user]
+      operationId: getRunResult
+      summary: result.md of the last closed synthesis, and the delivered branch if any.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /settings:
+    get:
+      tags: [user]
+      operationId: getSettings
+      summary: The caller's shared settings (O11, X4).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [user]
+      operationId: updateSettings
+      summary: Replace shared settings. `version` must equal the stored version, else 409 VERSION_CONFLICT.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /claims:
+    post:
+      tags: [worker]
+      operationId: claimWork
+      summary: |
+        Claim one unit of work (O2, O8). Order: task priority (high > medium > low), earlier run start,
+        stage order, step order. A run's MERGE work precedes its steps. Filters by `mode` (I3) and skips runs
+        that excluded this worker (X3). 204 when nothing is claimable.
+      parameters:
+        - $ref: "#/components/parameters/WorkerVersion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode: { $ref: "#/components/schemas/WorkerMode" }
+      responses:
+        "200":
+          description: Work claimed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Claim" }
+        "204":
+          description: No claimable work
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /attempts/{attempt_id}/inputs:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    get:
+      tags: [worker]
+      operationId: getAttemptInput
+      summary: |
+        Content of one input listed in the claim (O2). Readable only while the attempt holds its lease (X2).
+        Each input is at most 4 MiB.
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/InputRef" }
+      responses:
+        "200":
+          description: Markdown content
+          content:
+            text/markdown:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /attempts/{attempt_id}/heartbeat:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    post:
+      tags: [worker]
+      operationId: heartbeat
+      summary: |
+        Extend the lease to now + 5 minutes. `cancel_requested` is true when the run is CANCELLING or already
+        finished (another step exhausted its attempts, O5). 409 LEASE_LOST when the lease is gone (W8).
+      responses:
+        "200":
+          description: Lease extended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lease_expires_at, cancel_requested]
+                properties:
+                  lease_expires_at: { type: string, format: date-time }
+                  cancel_requested: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /attempts/{attempt_id}/intents:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    post:
+      tags: [worker]
+      operationId: recordIntent
+      summary: |
+        Record the intent to create the integration branch before pushing it (G1). STEP attempts of a synthesis only,
+        while the run has no workspace. A later intent from any synthesis of the run replaces the earlier one (last one
+        wins); repeating the same intent is idempotent. A run that already has a workspace returns 409 WORKSPACE_ALREADY_SET.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Workspace" }
+      responses:
+        "200":
+          description: Intent recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Intent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /attempts/{attempt_id}/pending-merge:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    post:
+      tags: [worker]
+      operationId: recordPendingMerge
+      summary: |
+        MERGE attempts only (G3). Compare-and-set: requires `integration_head == base`, else 409
+        INTEGRATION_HEAD_MISMATCH. Stores the run's `pending_merge`. The step must have `merge_state: PENDING`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [step_id, head, base]
+              properties:
+                step_id: { $ref: "#/components/schemas/StepKey" }
+                head: { $ref: "#/components/schemas/CommitSha" }
+                base: { $ref: "#/components/schemas/CommitSha" }
+      responses:
+        "200":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /attempts/{attempt_id}/merged:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    post:
+      tags: [worker]
+      operationId: recordMerged
+      summary: |
+        MERGE attempts only (G3). Requires `pending_merge == {step_id, head}`, else 409 INTEGRATION_HEAD_MISMATCH.
+        Sets `integration_head = head`, clears `pending_merge`, marks the step MERGED and recomputes readiness.
+        Repeating the call after success is idempotent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MergeRef" }
+      responses:
+        "200":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /attempts/{attempt_id}/adopt:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    post:
+      tags: [worker]
+      operationId: adoptMerge
+      summary: |
+        MERGE attempts only (G3). The worker found origin already holding a merge of `step_id` at `head`
+        (origin equals `pending_merge.head`, or is a valid two-parent merge; the worker checks, the server trusts).
+        Same effect as `merged`, without requiring `pending_merge`. The step must be `merge_state: PENDING`;
+        a replay (step already MERGED at `integration_head == head`) returns the current state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MergeRef" }
+      responses:
+        "200":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /attempts/{attempt_id}/conflict:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    post:
+      tags: [worker]
+      operationId: recordConflict
+      summary: |
+        MERGE attempts only (G4). Creates RESOLVE step `<stage>.<node>.resolve-<n>` (`writes_code: true`, no
+        `depends_on`), adds it to the `depends_on` of not-yet-started dependents of the conflicted step, sets the conflicted step
+        to `merge_state: CONFLICT`, and clears `pending_merge` if it pointed at that step. A replay (step already
+        CONFLICT) returns the existing latest resolve step.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [step_id]
+              properties:
+                step_id: { $ref: "#/components/schemas/StepKey" }
+      responses:
+        "200":
+          description: RESOLVE step created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resolve_step_id, merge]
+                properties:
+                  resolve_step_id: { $ref: "#/components/schemas/StepKey" }
+                  merge: { $ref: "#/components/schemas/MergeState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /attempts/{attempt_id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+      - $ref: "#/components/parameters/WorkerVersion"
+    post:
+      tags: [worker]
+      operationId: completeAttempt
+      summary: |
+        Submit the attempt's result in one request of at most 4 MiB (A4, O4). Idempotent per attempt: resending the
+        same body returns the same response; a different body for a closed attempt returns 409 ATTEMPT_CLOSED.
+        Lease gone (including an attempt already expired to LEASE_LOST) returns 409 LEASE_LOST. Over 4 MiB returns
+        413 PAYLOAD_TOO_LARGE. A rejected complete (400/409 other than a replay) leaves the attempt RUNNING.
+        In a CANCELLING run only the attempt and a DONE/NO_OP step status are recorded; see protocol.md §8.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Completion" }
+      responses:
+        "200":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompletionAck" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: "`gk_u_…` (user) or `gk_w_…` (worker). The server stores only sha256 of tokens."
+
+  parameters:
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    AttemptId:
+      name: attempt_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    WorkerVersion:
+      name: X-WORKER-VERSION
+      in: header
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Replaying a key with the same body returns the first response; a different body returns 409 IDEMPOTENCY_CONFLICT.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Replaying a key with the same body returns the first response; a different body returns 409 IDEMPOTENCY_CONFLICT.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+
+  responses:
+    BadRequest:
+      description: "INVALID_REQUEST (shape), WORKFLOW_UNKNOWN (details.slugs)"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: UNAUTHORIZED, missing or unknown token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: NOT_FOUND, including resources of another user
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: >-
+        INVALID_STATE, LEASE_LOST, ATTEMPT_CLOSED, VERSION_CONFLICT, IDEMPOTENCY_CONFLICT,
+        INTEGRATION_HEAD_MISMATCH, WORKSPACE_ALREADY_SET, QUESTION_NOT_OPEN
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooLarge:
+      description: PAYLOAD_TOO_LARGE, request body over 4 MiB
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: WORKFLOWS_UNAVAILABLE, or SCHEMA_MISMATCH when the database schema version differs from the server
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Uuid: { type: string, format: uuid }
+    CommitSha: { type: string, pattern: "^[0-9a-f]{40}$" }
+    Slug: { type: string, pattern: "^[a-z][a-z0-9-]{0,31}$" }
+    WorkflowVersion: { type: string, pattern: "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" }
+    WorkflowHash: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+    StepKey:
+      type: string
+      description: "`<stage_id>.<local_id>`; local ids may contain further dots only for engine-generated keys."
+      pattern: "^[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127}$"
+    NodeId:
+      type: string
+      description: Local id of a plan-generated node, unique within the stage. Reserved and rejected with 400 — `lock`, and `<declared synthesis id>-<digits>`.
+      pattern: "^[a-z][a-z0-9-]{0,47}$"
+    ActionId: { type: string, pattern: "^[a-z][a-z0-9-]{0,47}$" }
+    Priority: { type: string, enum: [high, medium, low] }
+    WorkerMode: { type: string, enum: [personal, share] }
+    StepType: { type: string, enum: [plan, task, synthesis, resolve] }
+    StepSource:
+      type: string
+      enum: [DECLARED, PLAN, REPLAN, RESOLVE]
+      description: DECLARED from index.yaml; PLAN nodes of a plan step; REPLAN nodes and synthesis of a replan; RESOLVE from a merge conflict.
+    TaskStatus:
+      type: string
+      enum: [TODO, IN_PROGRESS, WAITING_FOR_HITL, CANCELLING, DONE, FAILED, CANCELLED]
+      description: Derived from the newest run; never stored (K2).
+    RunStatus: { type: string, enum: [RUNNING, WAITING_FOR_HITL, CANCELLING, DONE, FAILED, CANCELLED] }
+    StageStatus: { type: string, enum: [PENDING, RUNNING, PASS, NO_OP, FAILED, CANCELLED] }
+    StepStatus:
+      type: string
+      enum: [PENDING, READY, RUNNING, WAITING_FOR_HITL, DONE, NO_OP, FAILED, CANCELLED]
+      description: PENDING waits on dependencies or merges; READY is claimable.
+    MergeStateName:
+      type: string
+      enum: [NONE, PENDING, MERGED, CONFLICT, ABANDONED]
+      description: NONE for steps without code changes; PENDING after a code-writing step finished with a new head; ABANDONED when the run stopped before the merge.
+    AttemptStatus: { type: string, enum: [RUNNING, DONE, NO_OP, NEEDS_HUMAN, FAILED, CANCELLED, LEASE_LOST] }
+    Outcome: { type: string, enum: [DONE, NO_OP, NEEDS_HUMAN, FAILED, CANCELLED] }
+    FailureCause:
+      type: string
+      enum: [PROVIDER, INVALID_OUTPUT, TIMEOUT, GIT, HARNESS, NO_ACCESS, START_COMMIT_MISSING, INTEGRATION_DIVERGED]
+    ReasonCode:
+      type: string
+      description: Why a task or run is in its status. Clients render their own text.
+      enum:
+        - NO_ELIGIBLE_WORKER
+        - WAITING_FOR_ANSWER
+        - STEP_ATTEMPTS_EXHAUSTED
+        - START_COMMIT_MISSING
+        - INTEGRATION_DIVERGED
+        - MERGE_FAILED
+        - CANCELLED_BY_USER
+        - BRANCH_DELIVERED
+    InputRef:
+      type: string
+      description: "`task`, `transcript`, `attempts`, `plan`, `stages/<stage_id>`, `deps/<step_key>`"
+      pattern: "^(task|transcript|attempts|plan|stages/[a-z][a-z0-9-]{0,31}|deps/[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127})$"
+
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - INVALID_REQUEST
+            - WORKFLOW_UNKNOWN
+            - UNAUTHORIZED
+            - NOT_FOUND
+            - INVALID_STATE
+            - LEASE_LOST
+            - ATTEMPT_CLOSED
+            - VERSION_CONFLICT
+            - IDEMPOTENCY_CONFLICT
+            - INTEGRATION_HEAD_MISMATCH
+            - WORKSPACE_ALREADY_SET
+            - QUESTION_NOT_OPEN
+            - PAYLOAD_TOO_LARGE
+            - WORKFLOWS_UNAVAILABLE
+            - SCHEMA_MISMATCH
+            - INTERNAL
+        message: { type: string }
+        details: { type: object, additionalProperties: true }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/ErrorBody" }
+
+    Meta:
+      type: object
+      required: [api_version, server_commit, workflows_url]
+      properties:
+        api_version: { type: string, pattern: "^[0-9]+\\.[0-9]+$", examples: ["1.0"] }
+        server_commit: { type: string }
+        workflows_url: { type: string, format: uri, description: "Base URL of the published ginkgo-workflows site, without trailing slash" }
+
+    WorkflowSummary:
+      type: object
+      required: [slug, description, current]
+      properties:
+        slug: { $ref: "#/components/schemas/Slug" }
+        description: { type: string }
+        current: { $ref: "#/components/schemas/WorkflowVersion" }
+
+    TaskCreate:
+      type: object
+      additionalProperties: false
+      required: [content, workflow]
+      properties:
+        content: { type: string, minLength: 1, maxLength: 1048576, description: Markdown; the first line is the title in lists }
+        priority: { allOf: [{ $ref: "#/components/schemas/Priority" }], default: medium }
+        workflow: { $ref: "#/components/schemas/Slug" }
+    TaskUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        content: { type: string, minLength: 1, maxLength: 1048576 }
+        priority: { $ref: "#/components/schemas/Priority" }
+        workflow: { $ref: "#/components/schemas/Slug" }
+    Question:
+      type: object
+      required: [number, step_id, body, opened_at]
+      properties:
+        number: { type: integer, minimum: 1 }
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        body: { type: string, description: result.md of the NEEDS_HUMAN attempt }
+        opened_at: { type: string, format: date-time }
+    Task:
+      type: object
+      required: [task_id, content, priority, workflow, status, reason, open_questions, latest_run_id, created_at, updated_at]
+      properties:
+        task_id: { $ref: "#/components/schemas/Uuid" }
+        content: { type: string }
+        priority: { $ref: "#/components/schemas/Priority" }
+        workflow: { $ref: "#/components/schemas/Slug" }
+        status: { $ref: "#/components/schemas/TaskStatus" }
+        reason: { oneOf: [{ $ref: "#/components/schemas/ReasonCode" }, { type: "null" }] }
+        open_questions:
+          type: array
+          items: { $ref: "#/components/schemas/Question" }
+        latest_run_id: { oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Limits:
+      type: object
+      required: [step_attempts, max_plan_steps, max_replans, step_timeout_minutes]
+      properties:
+        step_attempts: { type: integer, minimum: 1, maximum: 10 }
+        max_plan_steps: { type: integer, minimum: 1, maximum: 200 }
+        max_replans: { type: integer, minimum: 0, maximum: 20 }
+        step_timeout_minutes: { type: integer, minimum: 1, maximum: 1440 }
+    Settings:
+      allOf:
+        - $ref: "#/components/schemas/Limits"
+        - type: object
+          required: [version, notify_webhook_url]
+          properties:
+            version: { type: integer, minimum: 1 }
+            notify_webhook_url: { type: [string, "null"], format: uri }
+    SettingsUpdate:
+      type: object
+      additionalProperties: false
+      required: [version, step_attempts, max_plan_steps, max_replans, step_timeout_minutes, notify_webhook_url]
+      properties:
+        version: { type: integer, minimum: 1 }
+        step_attempts: { type: integer, minimum: 1, maximum: 10 }
+        max_plan_steps: { type: integer, minimum: 1, maximum: 200 }
+        max_replans: { type: integer, minimum: 0, maximum: 20 }
+        step_timeout_minutes: { type: integer, minimum: 1, maximum: 1440 }
+        notify_webhook_url: { type: [string, "null"], format: uri, pattern: "^https?://" }
+
+    Workspace:
+      type: object
+      additionalProperties: false
+      required: [repository, base_branch, base_commit, integration_branch]
+      properties:
+        repository: { type: string, minLength: 1, maxLength: 1024, description: Git remote URL or a name the worker resolves in its workspaces }
+        base_branch: { type: string, minLength: 1, maxLength: 255 }
+        base_commit: { $ref: "#/components/schemas/CommitSha" }
+        integration_branch: { type: string, minLength: 1, maxLength: 255, description: Never under `ginkgo/` }
+    RunWorkspace:
+      allOf:
+        - $ref: "#/components/schemas/Workspace"
+        - type: object
+          required: [integration_head]
+          properties:
+            integration_head: { $ref: "#/components/schemas/CommitSha" }
+    Intent:
+      allOf:
+        - $ref: "#/components/schemas/Workspace"
+        - type: object
+          required: [step_id, recorded_at]
+          properties:
+            step_id: { $ref: "#/components/schemas/StepKey" }
+            recorded_at: { type: string, format: date-time }
+
+    PendingMerge:
+      type: object
+      required: [step_id, head, base]
+      properties:
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        head: { $ref: "#/components/schemas/CommitSha" }
+        base: { $ref: "#/components/schemas/CommitSha" }
+    MergeRef:
+      type: object
+      additionalProperties: false
+      required: [step_id, head]
+      properties:
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        head: { $ref: "#/components/schemas/CommitSha" }
+    PendingStep:
+      type: object
+      required: [step_id, branch, head_commit]
+      properties:
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        branch: { type: string, description: "`ginkgo/<run_id>/<step_id>`" }
+        head_commit: { $ref: "#/components/schemas/CommitSha" }
+    MergeState:
+      type: object
+      required: [integration_head, pending_merge, pending]
+      properties:
+        integration_head: { $ref: "#/components/schemas/CommitSha" }
+        pending_merge: { oneOf: [{ $ref: "#/components/schemas/PendingMerge" }, { type: "null" }] }
+        pending:
+          type: array
+          description: Steps waiting to merge, oldest first
+          items: { $ref: "#/components/schemas/PendingStep" }
+
+    ClaimRun:
+      type: object
+      required: [run_id, task_id, workflow_slug, workflow_version, workflow_hash, workspace, intent]
+      properties:
+        run_id: { $ref: "#/components/schemas/Uuid" }
+        task_id: { $ref: "#/components/schemas/Uuid" }
+        workflow_slug: { $ref: "#/components/schemas/Slug" }
+        workflow_version: { $ref: "#/components/schemas/WorkflowVersion" }
+        workflow_hash: { $ref: "#/components/schemas/WorkflowHash" }
+        workspace: { oneOf: [{ $ref: "#/components/schemas/RunWorkspace" }, { type: "null" }] }
+        intent:
+          oneOf: [{ $ref: "#/components/schemas/Intent" }, { type: "null" }]
+          description: Latest integration-branch intent while the run has no workspace (G1 recovery); null otherwise.
+    ClaimStep:
+      type: object
+      required: [step_id, stage_id, stage_index, stage_count, local_id, type, source, instruction_step_id, depends_on, writes_code, actions, content, start_commit, resolves]
+      properties:
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        stage_id: { type: string }
+        stage_index: { type: integer, minimum: 0, description: 0-based position of the stage in index.yaml }
+        stage_count: { type: integer, minimum: 1 }
+        local_id: { type: string, description: The part of step_id after the stage prefix }
+        type: { $ref: "#/components/schemas/StepType" }
+        source: { $ref: "#/components/schemas/StepSource" }
+        instruction_step_id:
+          type: [string, "null"]
+          description: Id of the declared step in index.yaml whose instruction applies (a replan synthesis uses its stage's synthesis); null for PLAN, REPLAN nodes and RESOLVE.
+        depends_on:
+          type: array
+          items: { $ref: "#/components/schemas/StepKey" }
+        writes_code: { type: boolean }
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/ActionId" }
+        content: { type: [string, "null"], description: Instruction of a plan-generated node; null otherwise }
+        start_commit:
+          oneOf: [{ $ref: "#/components/schemas/CommitSha" }, { type: "null" }]
+          description: Set at the first claim of a code-writing step from integration_head and reused by every attempt; null when the step does not write code or the run has no workspace.
+        resolves:
+          oneOf: [{ $ref: "#/components/schemas/PendingStep" }, { type: "null" }]
+          description: For RESOLVE steps, the conflicted step's branch and head.
+    ClaimLimits:
+      type: object
+      required: [max_plan_steps, replans_left, step_timeout_minutes]
+      properties:
+        max_plan_steps: { type: integer }
+        replans_left: { type: integer, minimum: 0 }
+        step_timeout_minutes: { type: integer }
+    ClaimInput:
+      type: object
+      required: [name, ref]
+      properties:
+        name: { type: string, description: "File name under inputs/, e.g. `task.md`, `deps/implement.api.md`" }
+        ref: { $ref: "#/components/schemas/InputRef" }
+    Claim:
+      type: object
+      required: [attempt_id, kind, lease_expires_at, run, step, limits, inputs, merge]
+      properties:
+        attempt_id: { $ref: "#/components/schemas/Uuid" }
+        kind: { type: string, enum: [STEP, MERGE] }
+        lease_expires_at: { type: string, format: date-time }
+        run: { $ref: "#/components/schemas/ClaimRun" }
+        step: { oneOf: [{ $ref: "#/components/schemas/ClaimStep" }, { type: "null" }], description: Set when kind = STEP }
+        limits: { $ref: "#/components/schemas/ClaimLimits" }
+        inputs:
+          type: array
+          description: Empty for MERGE.
+          items: { $ref: "#/components/schemas/ClaimInput" }
+        merge: { oneOf: [{ $ref: "#/components/schemas/MergeState" }, { type: "null" }], description: Set when kind = MERGE }
+
+    Node:
+      type: object
+      additionalProperties: false
+      required: [id, content]
+      properties:
+        id: { $ref: "#/components/schemas/NodeId" }
+        content: { type: string, minLength: 1, maxLength: 262144 }
+        depends_on:
+          type: array
+          description: Local ids within the same stage (declared plan/task steps, nodes of the same response, or existing nodes).
+          items: { type: string, pattern: "^[a-z][a-z0-9.-]{0,127}$" }
+          default: []
+        writes_code: { type: boolean, default: false }
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/ActionId" }
+          default: []
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [provider, model, input_tokens, output_tokens, cached_tokens]
+      properties:
+        provider: { type: string, maxLength: 64 }
+        model: { type: [string, "null"], maxLength: 128 }
+        input_tokens: { type: integer, minimum: 0 }
+        output_tokens: { type: integer, minimum: 0 }
+        cached_tokens: { type: integer, minimum: 0 }
+    BranchDelivered:
+      type: object
+      additionalProperties: false
+      required: [repository, branch, commit]
+      properties:
+        repository: { type: string }
+        branch: { type: string }
+        commit: { $ref: "#/components/schemas/CommitSha" }
+    Completion:
+      type: object
+      additionalProperties: false
+      required: [outcome, workflow_version, result_md]
+      description: |
+        Rules the server applies verbatim (A1, O4):
+        - STEP plan DONE: `nodes` (may be empty) are added to the stage with source PLAN.
+        - STEP synthesis DONE: either `nodes` (replan: nodes with source REPLAN plus a new synthesis) or `stage_result`
+          (closes the stage; the next stage's declared steps are created; the last stage closing makes the run DONE).
+          Outcome NO_OP on a synthesis closes the stage with NO_OP.
+        - `workspace` only on a synthesis, at most once per run, and only after `intents`.
+        - `git.head_commit` on code-writing steps; a head different from `start_commit` sets `merge_state: PENDING`.
+        - `git.branch_delivered` on the last stage's synthesis records BRANCH_DELIVERED.
+        - NEEDS_HUMAN opens one question whose body is `result_md`.
+        - MERGE attempts send DONE (no pending merges left in this attempt) or FAILED.
+      properties:
+        outcome: { $ref: "#/components/schemas/Outcome" }
+        failure:
+          type: object
+          additionalProperties: false
+          required: [cause, detail]
+          properties:
+            cause: { $ref: "#/components/schemas/FailureCause" }
+            detail: { type: string, maxLength: 65536 }
+        nodes:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/Node" }
+        stage_result: { type: string, enum: [PASS, NO_OP] }
+        workspace: { $ref: "#/components/schemas/Workspace" }
+        git:
+          type: object
+          additionalProperties: false
+          properties:
+            head_commit: { $ref: "#/components/schemas/CommitSha" }
+            branch_delivered: { $ref: "#/components/schemas/BranchDelivered" }
+        usage: { $ref: "#/components/schemas/Usage" }
+        workflow_version: { $ref: "#/components/schemas/WorkflowVersion" }
+        result_md: { type: string, description: May be empty for FAILED and CANCELLED }
+    CompletionAck:
+      type: object
+      required: [attempt_id, status, step_status, run_status]
+      properties:
+        attempt_id: { $ref: "#/components/schemas/Uuid" }
+        status: { $ref: "#/components/schemas/AttemptStatus" }
+        step_status: { oneOf: [{ $ref: "#/components/schemas/StepStatus" }, { type: "null" }] }
+        run_status: { $ref: "#/components/schemas/RunStatus" }
+        question_number: { type: [integer, "null"], description: Set when the completion opened a question }
+
+    Run:
+      type: object
+      required: [run_id, task_id, status, reason, workflow_slug, workflow_version, workflow_hash, limits, workspace, started_at, finished_at]
+      properties:
+        run_id: { $ref: "#/components/schemas/Uuid" }
+        task_id: { $ref: "#/components/schemas/Uuid" }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        reason: { oneOf: [{ $ref: "#/components/schemas/ReasonCode" }, { type: "null" }] }
+        workflow_slug: { $ref: "#/components/schemas/Slug" }
+        workflow_version: { $ref: "#/components/schemas/WorkflowVersion" }
+        workflow_hash: { $ref: "#/components/schemas/WorkflowHash" }
+        limits: { $ref: "#/components/schemas/Limits" }
+        workspace: { oneOf: [{ $ref: "#/components/schemas/RunWorkspace" }, { type: "null" }] }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+    Attempt:
+      type: object
+      required: [attempt_id, kind, step_id, worker_name, worker_version, workflow_version, status, failure, usage, started_at, finished_at]
+      properties:
+        attempt_id: { $ref: "#/components/schemas/Uuid" }
+        kind: { type: string, enum: [STEP, MERGE] }
+        step_id: { oneOf: [{ $ref: "#/components/schemas/StepKey" }, { type: "null" }] }
+        worker_name: { type: string }
+        worker_version: { type: string }
+        workflow_version: { oneOf: [{ $ref: "#/components/schemas/WorkflowVersion" }, { type: "null" }] }
+        status: { $ref: "#/components/schemas/AttemptStatus" }
+        failure:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [cause, detail]
+              properties:
+                cause: { $ref: "#/components/schemas/FailureCause" }
+                detail: { type: string }
+        usage: { oneOf: [{ $ref: "#/components/schemas/Usage" }, { type: "null" }] }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+    Step:
+      type: object
+      required: [step_id, type, source, status, depends_on, writes_code, actions, merge_state, failed_attempts, head_commit]
+      properties:
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        type: { $ref: "#/components/schemas/StepType" }
+        source: { $ref: "#/components/schemas/StepSource" }
+        status: { $ref: "#/components/schemas/StepStatus" }
+        depends_on:
+          type: array
+          items: { $ref: "#/components/schemas/StepKey" }
+        writes_code: { type: boolean }
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/ActionId" }
+        merge_state: { $ref: "#/components/schemas/MergeStateName" }
+        failed_attempts: { type: integer, minimum: 0, description: Unsuccessful attempts counted against step_attempts }
+        head_commit: { oneOf: [{ $ref: "#/components/schemas/CommitSha" }, { type: "null" }] }
+    Stage:
+      type: object
+      required: [stage_id, index, status, steps]
+      properties:
+        stage_id: { type: string }
+        index: { type: integer, minimum: 0 }
+        status: { $ref: "#/components/schemas/StageStatus" }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/Step" }
+    RunDetail:
+      allOf:
+        - $ref: "#/components/schemas/Run"
+        - type: object
+          required: [stages, attempts, open_questions]
+          properties:
+            stages:
+              type: array
+              description: Stages created so far, in order
+              items: { $ref: "#/components/schemas/Stage" }
+            attempts:
+              type: array
+              items: { $ref: "#/components/schemas/Attempt" }
+            open_questions:
+              type: array
+              items: { $ref: "#/components/schemas/Question" }
+    RunResult:
+      type: object
+      required: [run_id, status, result_md, branch]
+      properties:
+        run_id: { $ref: "#/components/schemas/Uuid" }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        result_md: { type: [string, "null"], description: result.md of the last closed synthesis; null before any stage closed }
+        branch: { oneOf: [{ $ref: "#/components/schemas/BranchDelivered" }, { type: "null" }] }

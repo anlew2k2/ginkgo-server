@@ -21,7 +21,6 @@ export function createMcpRoute(deps: HandlerDeps, options: McpRouteOptions): (re
       const user = await authenticateUser(deps, request.headers.get("authorization"));
       const handler = createMcpHandler(() => buildMcpServer(deps, user), {
         legacy: "stateless",
-        responseMode: "json",
         onerror: (error) => console.warn(`mcp: ${error.message}`),
       });
       try {

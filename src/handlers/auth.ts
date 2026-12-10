@@ -1,5 +1,5 @@
 // Bearer token authentication (X1, protocol §2): sha256 lookup, constant-time compare, user vs worker kinds.
-import { ApiError, invalidRequest } from "../domain/errors.ts";
+import { ApiError } from "../domain/errors.ts";
 import { digestsEqual, sha256Hex } from "../lib/hash.ts";
 import { findUserByTokenHash, findWorkerByTokenHash } from "../repositories/identity.ts";
 import type { HandlerDeps, UserCaller, WorkerCaller } from "./context.ts";
@@ -38,6 +38,7 @@ export async function authenticateWorker(
   const worker = await findWorkerByTokenHash(deps.sql, hash);
   if (worker === null || !digestsEqual(worker.token_hash, hash)) throw unauthorized();
   const version = workerVersion?.trim() ?? "";
-  if (version.length === 0 || version.length > 64) throw invalidRequest("X-WORKER-VERSION is required (1-64 characters)");
+  // The contract lists no 400 for several worker operations; a missing version is treated as incomplete identity.
+  if (version.length === 0 || version.length > 64) throw new ApiError("UNAUTHORIZED", "X-WORKER-VERSION is required (1-64 characters)");
   return { workerId: worker.worker_id, userId: worker.user_id, name: worker.name, version };
 }

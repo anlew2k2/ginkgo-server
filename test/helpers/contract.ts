@@ -39,9 +39,15 @@ const schemas = child(components, "schemas");
 const responses = child(components, "responses");
 const paths = child(doc, "paths");
 
+// Contract defect workaround (reported): `Intent` and `RunWorkspace` are `allOf: [Workspace, {...}]` while `Workspace`
+// has `additionalProperties: false`, which makes both unsatisfiable for any non-null value. Response validation drops
+// that keyword from `Workspace` only; request validation in the server keeps it.
+const responseDefs = rewrite(schemas);
+if (isObject(responseDefs) && isObject(responseDefs["Workspace"])) delete responseDefs["Workspace"]["additionalProperties"];
+
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormatsModule.default(ajv);
-ajv.addSchema({ $id: ID, $defs: rewrite(schemas) });
+ajv.addSchema({ $id: ID, $defs: responseDefs });
 
 interface Operation {
   method: string;

@@ -1,6 +1,7 @@
 // End-to-end harness: fresh database, the fixture workflow site, the app's fetch handler, and contract-checked calls.
 import { randomBytes } from "node:crypto";
 import { createApp, type App } from "../../src/app.ts";
+import { createWorkflowCatalog } from "../../src/handlers/workflowCatalog.ts";
 import { sha256Hex } from "../../src/lib/hash.ts";
 import type { DbRow } from "../../src/repositories/db.ts";
 import { assertContract } from "./contract.ts";
@@ -35,13 +36,21 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function createHarness(options?: { allowedOrigins?: string[] }): Promise<Harness> {
+export interface HarnessOptions {
+  allowedOrigins?: string[];
+  /** Registry cache TTL of the workflow catalog and its clock. */
+  registryTtlMs?: number;
+  now?: () => number;
+}
+
+export async function createHarness(options?: HarnessOptions): Promise<Harness> {
   const db = await createTestDatabase();
   const site = await serveFixtureSite();
   const background: Promise<void>[] = [];
   const app = createApp({
     config: { databaseUrl: db.url, workflowsUrl: site.url, serverCommit: "test-commit", mcpAllowedOrigins: options?.allowedOrigins ?? [] },
     sql: db.sql,
+    catalog: createWorkflowCatalog({ baseUrl: site.url, ttlMs: options?.registryTtlMs, now: options?.now }),
     background: (work) => {
       background.push(work);
     },

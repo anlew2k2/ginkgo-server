@@ -182,7 +182,8 @@ export async function routeRest(deps: HandlerDeps, request: Request, path: strin
     const match = route.pattern.exec(path);
     if (match === null || route.method !== request.method) continue;
     const id = match[1] ?? "";
-    if (match[1] !== undefined && !UUID.test(id)) throw invalidRequest("the path id must be a UUID");
+    // A path id that is not a UUID names no resource; not every operation lists 400 in the contract.
+    if (match[1] !== undefined && !UUID.test(id)) throw notFound("resource");
     if (path !== "/meta") await beforeDb();
     return route.run({ deps, request, url: new URL(request.url), id: id.toLowerCase() });
   }

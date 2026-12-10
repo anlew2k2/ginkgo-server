@@ -28,7 +28,7 @@ export async function startTask(h: Harness, token: string, workflow = "simple"):
   return { taskId, runId: started.body.run_id as string };
 }
 
-export async function claim(h: Harness, token: string, mode: "share" | "personal" = "share"): Promise<CallResult["body"]> {
+export async function claim(h: Harness, token: string, mode: "share" | "personal" = "personal"): Promise<CallResult["body"]> {
   const result = await h.call("POST", "/claims", { token, body: { mode } });
   if (result.status === 204) return null;
   expect(result.status).toBe(200);
@@ -71,4 +71,24 @@ export function stepStatuses(detail: CallResult["body"]): Record<string, string>
 export function stepOf(detail: CallResult["body"], stepId: string): CallResult["body"] {
   for (const stage of detail.stages) for (const step of stage.steps) if (step.step_id === stepId) return step;
   throw new Error(`step ${stepId} not in run`);
+}
+
+export const WORKSPACE = {
+  repository: "git@example.com:org/repo.git",
+  base_branch: "main",
+  base_commit: SHA("1"),
+  integration_branch: "feature/thing",
+};
+
+/** Runs the intake stage of `simple`, its synthesis recording the integration-branch intent and the workspace. */
+export async function runIntakeWithWorkspace(h: Harness, token: string): Promise<void> {
+  const plan = await claimStep(h, token, "intake.plan");
+  await done(h, token, plan.attempt_id, { nodes: [] });
+  const check = await claimStep(h, token, "intake.check");
+  await done(h, token, check.attempt_id);
+  const synthesis = await claimStep(h, token, "intake.synthesis");
+  expect(synthesis.run.workspace).toBeNull();
+  const intent = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token, body: WORKSPACE });
+  expect(intent.status).toBe(200);
+  await done(h, token, synthesis.attempt_id, { stage_result: "PASS", workspace: WORKSPACE });
 }

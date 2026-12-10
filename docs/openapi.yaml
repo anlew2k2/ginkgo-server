@@ -12,7 +12,9 @@ info:
       `Authorization: Bearer <token>`: `gk_u_…` for users, `gk_w_…` for workers (X1).
       Worker requests also carry `X-WORKER-VERSION`.
     - Field names are snake_case. Timestamps are RFC 3339 UTC strings.
-    - Errors use the `Error` body with a stable `code`.
+    - Errors use the `Error` body with a stable `code`. Any operation may return `503 SCHEMA_MISMATCH` when the
+      database schema version differs from the server's, and `500 INTERNAL` on unexpected errors.
+    - Worker operations return `400 INVALID_REQUEST` for a missing or malformed `X-WORKER-VERSION` or path id.
     - The server trusts worker decisions (A1). It validates only request shape and the state machine.
     - Step keys are `<stage_id>.<local_id>` and unique within a run. Engine-generated keys:
       replan synthesis `<stage>.<synthesis-id>-<r>`, merge conflict `<stage>.<node>.resolve-<n>`.
@@ -410,6 +412,7 @@ paths:
                 properties:
                   lease_expires_at: { type: string, format: date-time }
                   cancel_requested: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
@@ -429,7 +432,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Workspace" }
+            schema: { $ref: "#/components/schemas/WorkspaceRequest" }
       responses:
         "200":
           description: Intent recorded
@@ -848,13 +851,16 @@ components:
 
     Workspace:
       type: object
-      additionalProperties: false
       required: [repository, base_branch, base_commit, integration_branch]
       properties:
         repository: { type: string, minLength: 1, maxLength: 1024, description: Git remote URL or a name the worker resolves in its workspaces }
         base_branch: { type: string, minLength: 1, maxLength: 255 }
         base_commit: { $ref: "#/components/schemas/CommitSha" }
         integration_branch: { type: string, minLength: 1, maxLength: 255, description: Never under `ginkgo/` }
+    WorkspaceRequest:
+      allOf:
+        - $ref: "#/components/schemas/Workspace"
+      unevaluatedProperties: false
     RunWorkspace:
       allOf:
         - $ref: "#/components/schemas/Workspace"
@@ -1037,7 +1043,7 @@ components:
           maxItems: 200
           items: { $ref: "#/components/schemas/Node" }
         stage_result: { type: string, enum: [PASS, NO_OP] }
-        workspace: { $ref: "#/components/schemas/Workspace" }
+        workspace: { $ref: "#/components/schemas/WorkspaceRequest" }
         git:
           type: object
           additionalProperties: false

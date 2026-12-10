@@ -521,7 +521,6 @@ export const CONTRACT_SCHEMA = {
     },
     "Workspace": {
       "type": "object",
-      "additionalProperties": false,
       "required": [
         "repository",
         "base_branch",
@@ -550,6 +549,14 @@ export const CONTRACT_SCHEMA = {
           "description": "Never under `ginkgo/`"
         }
       }
+    },
+    "WorkspaceRequest": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Workspace"
+        }
+      ],
+      "unevaluatedProperties": false
     },
     "RunWorkspace": {
       "allOf": [
@@ -1063,7 +1070,7 @@ export const CONTRACT_SCHEMA = {
           ]
         },
         "workspace": {
-          "$ref": "#/$defs/Workspace"
+          "$ref": "#/$defs/WorkspaceRequest"
         },
         "git": {
           "type": "object",
@@ -1511,7 +1518,7 @@ export const CONTRACT_SCHEMA = {
       }
     },
     "request_recordIntent": {
-      "$ref": "#/$defs/Workspace"
+      "$ref": "#/$defs/WorkspaceRequest"
     },
     "request_recordPendingMerge": {
       "type": "object",

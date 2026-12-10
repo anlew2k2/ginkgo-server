@@ -141,10 +141,7 @@ async function claimStep(tx: Tx, run: RunRecord, steps: readonly StepRecord[], s
       actions: [...step.actions],
       content: step.content,
       start_commit: startCommit,
-      resolves:
-        conflicted === undefined
-          ? null
-          : { step_id: conflicted.step_id, branch: conflicted.branch ?? "", head_commit: conflicted.head_commit ?? "" },
+      resolves: conflicted === undefined ? null : { step_id: conflicted.step_id, branch: conflicted.branch ?? "", head_commit: conflicted.head_commit ?? "" },
     },
     inputs,
     merge: null,
@@ -158,9 +155,7 @@ async function claimFromRun(tx: Tx, run: RunRecord, worker: WorkerCaller): Promi
   if (steps.some((step) => step.merge_state === "PENDING") && !(await hasRunningMerge(tx, run.run_id))) {
     return claimMerge(tx, run, worker);
   }
-  const ready = steps
-    .filter((step) => step.status === "READY")
-    .sort((a, b) => a.stage_index - b.stage_index || a.ordinal - b.ordinal)[0];
+  const ready = steps.filter((step) => step.status === "READY").toSorted((a, b) => a.stage_index - b.stage_index || a.ordinal - b.ordinal)[0];
   return ready === undefined ? null : claimStep(tx, run, steps, ready, worker);
 }
 

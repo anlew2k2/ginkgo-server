@@ -16,9 +16,8 @@ const SLUG_SCHEMA = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as con
 const PRIORITY_SCHEMA = { type: "string", enum: ["high", "medium", "low"] } as const;
 const KEY_SCHEMA = { type: "string", minLength: 1, maxLength: 128 } as const;
 
-/** Tool input schemas are local literals; the SDK's JSON Schema type is narrower than `unknown` properties. */
-function objectSchema(properties: Record<string, unknown>, required: readonly string[]): JsonSchemaType {
-  return { type: "object", additionalProperties: false, properties, required: [...required] } as JsonSchemaType;
+function objectSchema(properties: Record<string, JsonSchemaType>, required: readonly string[]): JsonSchemaType {
+  return { type: "object", additionalProperties: false, properties, required: [...required] };
 }
 
 function success(body: unknown): CallToolResult {
@@ -66,7 +65,10 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
   tool(
     "create_task",
     `Create a task (POST /tasks). ${WORKFLOW_HINT}`,
-    objectSchema({ content: { type: "string", minLength: 1 }, workflow: SLUG_SCHEMA, priority: PRIORITY_SCHEMA, idempotency_key: KEY_SCHEMA }, ["content", "workflow"]),
+    objectSchema({ content: { type: "string", minLength: 1 }, workflow: SLUG_SCHEMA, priority: PRIORITY_SCHEMA, idempotency_key: KEY_SCHEMA }, [
+      "content",
+      "workflow",
+    ]),
     async (args) => (await createTask(deps, user, decodeTaskCreate(without(args, "idempotency_key")), optionalString(args, "idempotency_key"))).body,
   );
   tool(
@@ -80,8 +82,11 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
         cursor: optionalString(args, "cursor"),
       }),
   );
-  tool("get_task", "Get a task with its status, reason and open questions (GET /tasks/{task_id}).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
-    getTask(deps, user, asString(args["task_id"], "task_id")),
+  tool(
+    "get_task",
+    "Get a task with its status, reason and open questions (GET /tasks/{task_id}).",
+    objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]),
+    async (args) => getTask(deps, user, asString(args["task_id"], "task_id")),
   );
   tool(
     "update_task",
@@ -124,8 +129,11 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
   tool("get_run", "Get a run with its stages, steps and attempts (GET /runs/{run_id}).", objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]), async (args) =>
     getRun(deps, user, asString(args["run_id"], "run_id")),
   );
-  tool("get_run_result", "Get result.md of the run's last closed stage and the delivered branch (GET /runs/{run_id}/result).", objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]), async (args) =>
-    getRunResult(deps, user, asString(args["run_id"], "run_id")),
+  tool(
+    "get_run_result",
+    "Get result.md of the run's last closed stage and the delivered branch (GET /runs/{run_id}/result).",
+    objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]),
+    async (args) => getRunResult(deps, user, asString(args["run_id"], "run_id")),
   );
   tool("get_settings", "Get the caller's shared settings (GET /settings).", empty, async () => getSettings(deps, user));
   tool(

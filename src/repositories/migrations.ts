@@ -20,7 +20,7 @@ export function listMigrations(directory: string): MigrationFile[] {
     .map((name) => /^([0-9]{3})_[a-z0-9_]+\.sql$/.exec(name))
     .filter((match): match is RegExpExecArray => match !== null)
     .map((match) => ({ version: Number(match[1]), name: match[0], path: join(directory, match[0]) }))
-    .sort((a, b) => a.version - b.version);
+    .toSorted((a, b) => a.version - b.version);
 }
 
 /** Applies every missing version in order; returns the versions applied by this call. */

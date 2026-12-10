@@ -6,7 +6,6 @@ import { asString } from "../lib/decode.ts";
 import { jsonParam, type Db, type DbRow } from "./db.ts";
 import { decodeAttempt } from "./rows.ts";
 
-
 export interface NewAttempt {
   runId: string;
   kind: AttemptKind;

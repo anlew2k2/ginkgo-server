@@ -50,9 +50,7 @@ describe("rendering", () => {
         { number: 1, step_id: "a.b", body: "Which?", answer: "This" },
         { number: 2, step_id: "a.c", body: "Why?", answer: null },
       ]),
-    ).toBe(
-      "# Transcript\n\n## Question #1 — a.b\n\nWhich?\n\n### Answer\n\nThis\n\n## Question #2 — a.c\n\nWhy?\n\n### Answer\n\n_Not answered yet._\n",
-    );
+    ).toBe("# Transcript\n\n## Question #1 — a.b\n\nWhich?\n\n### Answer\n\nThis\n\n## Question #2 — a.c\n\nWhy?\n\n### Answer\n\n_Not answered yet._\n");
   });
 
   it("renders earlier attempts with causes and truncated details", () => {

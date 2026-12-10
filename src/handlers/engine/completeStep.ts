@@ -6,23 +6,9 @@ import type { CompletionInput, NodeInput } from "../../domain/requests.ts";
 import type { StepSource } from "../../domain/vocabulary.ts";
 import { declaredSynthesis, findStage, type WorkflowIndex } from "../../domain/workflow.ts";
 import type { Tx } from "../../repositories/db.ts";
-import {
-  closeStage,
-  insertSteps,
-  listSteps,
-  queueMerge,
-  recordHeadCommit,
-  setStepStatus,
-} from "../../repositories/graph.ts";
+import { closeStage, insertSteps, listSteps, queueMerge, recordHeadCommit, setStepStatus } from "../../repositories/graph.ts";
 import { insertQuestion } from "../../repositories/questions.ts";
-import {
-  insertEvent,
-  insertExclusion,
-  reserveOrdinals,
-  setBranchDelivered,
-  setRunWorkspace,
-  takeReplan,
-} from "../../repositories/runs.ts";
+import { insertEvent, insertExclusion, reserveOrdinals, setBranchDelivered, setRunWorkspace, takeReplan } from "../../repositories/runs.ts";
 import { takeQuestionNumber } from "../../repositories/tasks.ts";
 import type { Effects } from "../context.ts";
 import { queueNotification } from "../notifications.ts";
@@ -200,4 +186,5 @@ export async function applyStepOutcome(apply: StepApply): Promise<number | null>
       await setStepStatus(tx, run.run_id, [step.step_id], "READY");
       return null;
   }
+  throw new Error(`unknown step outcome ${String(body.outcome)}`);
 }

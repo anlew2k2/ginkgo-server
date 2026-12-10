@@ -5,15 +5,7 @@ import type { RunReason } from "../../domain/vocabulary.ts";
 import { findStage, type WorkflowIndex } from "../../domain/workflow.ts";
 import { countRunningAttempts, hasRunningMerge } from "../../repositories/attempts.ts";
 import type { Db } from "../../repositories/db.ts";
-import {
-  abandonPendingMerges,
-  cancelOpenSteps,
-  insertStage,
-  insertSteps,
-  listSteps,
-  setStepStatus,
-  stopRunningStage,
-} from "../../repositories/graph.ts";
+import { abandonPendingMerges, cancelOpenSteps, insertStage, insertSteps, listSteps, setStepStatus, stopRunningStage } from "../../repositories/graph.ts";
 import { closeOpenQuestions, openQuestionsOfRun } from "../../repositories/questions.ts";
 import { lockRun, reserveOrdinals, setRunStatus } from "../../repositories/runs.ts";
 import { findWorkflowVersion } from "../../repositories/workflowVersions.ts";
@@ -89,8 +81,7 @@ export async function applyReadiness(tx: Db, runId: string): Promise<void> {
 async function refreshStatus(tx: Db, run: RunRecord): Promise<void> {
   const steps = await listSteps(tx, run.run_id);
   const busy =
-    steps.some((step) => step.status === "READY" || step.status === "RUNNING" || step.merge_state === "PENDING") ||
-    (await hasRunningMerge(tx, run.run_id));
+    steps.some((step) => step.status === "READY" || step.status === "RUNNING" || step.merge_state === "PENDING") || (await hasRunningMerge(tx, run.run_id));
   const waiting = !busy && (await openQuestionsOfRun(tx, run.run_id)).length > 0;
   const next = waiting ? "WAITING_FOR_HITL" : "RUNNING";
   if (next !== run.status) await setRunStatus(tx, run.run_id, next);

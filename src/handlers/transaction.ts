@@ -16,11 +16,7 @@ export function committedError<T>(error: ApiError): TxOutcome<T> {
 }
 
 /** Runs `fn` in a transaction, releases its notifications after commit, then returns or throws its outcome. */
-export async function transact<T>(
-  deps: HandlerDeps,
-  cause: string,
-  fn: (tx: Tx, effects: Effects) => Promise<TxOutcome<T>>,
-): Promise<T> {
+export async function transact<T>(deps: HandlerDeps, cause: string, fn: (tx: Tx, effects: Effects) => Promise<TxOutcome<T>>): Promise<T> {
   const effects = new Effects();
   const outcome = await inTransaction(deps.sql, cause, (tx) => fn(tx, effects));
   releaseNotifications(deps, effects);

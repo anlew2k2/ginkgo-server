@@ -16,13 +16,7 @@ export interface AnswerResult {
   error?: { code: "QUESTION_NOT_OPEN"; message: string };
 }
 
-export async function answerQuestions(
-  deps: HandlerDeps,
-  user: UserCaller,
-  taskId: string,
-  answers: readonly AnswerInput[],
-  key: string,
-): Promise<JsonResult> {
+export async function answerQuestions(deps: HandlerDeps, user: UserCaller, taskId: string, answers: readonly AnswerInput[], key: string): Promise<JsonResult> {
   const task = await findTask(deps.sql, taskId);
   if (task === null || task.user_id !== user.userId) throw notFound("task");
   const ref = { userId: user.userId, operation: "answerQuestions", key, requestHash: sha256Hex(canonicalJson({ taskId, answers })) };

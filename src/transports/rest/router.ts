@@ -51,11 +51,7 @@ function user(handler: UserHandler): (ctx: Ctx) => Promise<Response> {
 }
 
 function worker(handler: WorkerHandler): (ctx: Ctx) => Promise<Response> {
-  return async (ctx) =>
-    handler(
-      ctx,
-      await authenticateWorker(ctx.deps, ctx.request.headers.get("authorization"), ctx.request.headers.get("x-worker-version")),
-    );
+  return async (ctx) => handler(ctx, await authenticateWorker(ctx.deps, ctx.request.headers.get("authorization"), ctx.request.headers.get("x-worker-version")));
 }
 
 function idempotencyKey(request: Request, required: boolean): string | null {
@@ -96,9 +92,7 @@ const ROUTES: Route[] = [
   {
     method: "PATCH",
     pattern: /^\/tasks\/([^/]+)$/,
-    run: user(async ({ deps, request, id }, caller) =>
-      json(200, await updateTaskFields(deps, caller, id, decodeTaskUpdate(await readJsonBody(request)))),
-    ),
+    run: user(async ({ deps, request, id }, caller) => json(200, await updateTaskFields(deps, caller, id, decodeTaskUpdate(await readJsonBody(request))))),
   },
   { method: "POST", pattern: /^\/tasks\/([^/]+)\/start$/, run: user(async ({ deps, id }, caller) => json(201, await startTask(deps, caller, id))) },
   { method: "POST", pattern: /^\/tasks\/([^/]+)\/cancel$/, run: user(async ({ deps, id }, caller) => json(200, await cancelTask(deps, caller, id))) },

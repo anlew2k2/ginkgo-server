@@ -46,7 +46,7 @@ describe("MCP over /mcp", () => {
     expect(init.message.result.serverInfo.name).toBe("ginkgo");
 
     const tools = await rpc(h, token, "tools/list", {});
-    const names = tools.message.result.tools.map((tool: { name: string }) => tool.name).sort();
+    const names = tools.message.result.tools.map((tool: { name: string }) => tool.name).toSorted();
     expect(names).toEqual([
       "answer_questions",
       "cancel_task",

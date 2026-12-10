@@ -1,6 +1,6 @@
 // PostgreSQL access: the pool, transactions, and the row type every query returns. Only src/repositories/ imports
 // this module's query surface; handlers receive `Db` values and pass them back to repository functions.
-import postgres from "postgres";
+import postgres, { PostgresError } from "postgres";
 
 export type Sql = postgres.Sql;
 export type Tx = postgres.TransactionSql;
@@ -45,5 +45,5 @@ export function jsonParam(db: Db, value: unknown): postgres.Parameter {
 }
 
 export function isUniqueViolation(error: unknown): boolean {
-  return error instanceof postgres.PostgresError && error.code === "23505";
+  return error instanceof PostgresError && error.code === "23505";
 }

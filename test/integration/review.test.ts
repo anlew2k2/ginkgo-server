@@ -50,7 +50,12 @@ describe("review regressions", () => {
     expect(detail.attempts[0]).toMatchObject({ attempt_id: plan.attempt_id, status: "RUNNING" });
     expect(Object.keys(stepStatuses(detail))).toEqual(["intake.plan", "intake.check", "intake.synthesis"]);
     expect((await h.call("POST", `/attempts/${plan.attempt_id}/heartbeat`, { token: a.worker.token })).status).toBe(200);
-    await done(h, a.worker.token, plan.attempt_id, { nodes: [{ id: "a", content: "a" }, { id: "b", content: "b", depends_on: ["a"] }] });
+    await done(h, a.worker.token, plan.attempt_id, {
+      nodes: [
+        { id: "a", content: "a" },
+        { id: "b", content: "b", depends_on: ["a"] },
+      ],
+    });
   });
 
   it("rejects a replan whose new nodes form a cycle", async () => {
@@ -102,8 +107,9 @@ describe("review regressions", () => {
     const variants: Array<[string, number]> = [
       ["      - id: synthesis-1\n        type: task\n        instruction: steps/only-synthesis.md\n", 503],
       ["      - id: lock\n        type: task\n        instruction: steps/only-synthesis.md\n", 503],
-      ["      - id: p\n        type: task\n        depends_on: [q]\n        instruction: steps/only-synthesis.md\n" +
-        "      - id: q\n        type: task\n        depends_on: [p]\n        instruction: steps/only-synthesis.md\n",
+      [
+        "      - id: p\n        type: task\n        depends_on: [q]\n        instruction: steps/only-synthesis.md\n" +
+          "      - id: q\n        type: task\n        depends_on: [p]\n        instruction: steps/only-synthesis.md\n",
         503,
       ],
       // Control: a valid extra step with the same recomputed lock loads, so the 503s above come from the rules.
@@ -114,15 +120,13 @@ describe("review regressions", () => {
         const indexText = `${readFileSync(join(base, "index.yaml"), "utf8")}${extra}`;
         const parsed: unknown = parse(indexText);
         const paths = versionFilePaths(decodeWorkflowIndexLoose(parsed));
-        const hash = workflowHash(
-          paths.map((path) => ({ path, content: path === "index.yaml" ? Buffer.from(indexText) : readFileSync(join(base, path)) })),
-        );
+        const hash = workflowHash(paths.map((path) => ({ path, content: path === "index.yaml" ? Buffer.from(indexText) : readFileSync(join(base, path)) })));
         fresh.site.overrides.set("quick/v1.0.0/index.yaml", indexText);
         fresh.site.overrides.set("versions.lock", original.replace(fixtureHash("quick", "v1.0.0"), hash));
         const taskId = await createTask(fresh, a.user.token, "quick");
         const started = await fresh.call("POST", `/tasks/${taskId}/start`, { token: a.user.token });
         expect(started.status).toBe(expected);
-        if (expected === 503) expect(started.body.error.code).toBe("WORKFLOWS_UNAVAILABLE");
+        expect(started.body.error?.code).toBe(expected === 503 ? "WORKFLOWS_UNAVAILABLE" : undefined);
       }
     } finally {
       await fresh.close();

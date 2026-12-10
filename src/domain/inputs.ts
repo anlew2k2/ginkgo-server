@@ -33,7 +33,7 @@ function dependencyKeys(context: InputContext): string[] {
   if (step.type === "synthesis") {
     return [...stageSteps]
       .filter((other) => other.step_id !== step.step_id && (other.status === "DONE" || other.status === "NO_OP"))
-      .sort((a, b) => a.ordinal - b.ordinal)
+      .toSorted((a, b) => a.ordinal - b.ordinal)
       .map((other) => other.step_id);
   }
   if (step.type === "resolve") return step.resolves_step_id === null ? [] : [step.resolves_step_id];
@@ -61,8 +61,7 @@ export interface TranscriptEntry {
 export function renderTranscript(entries: readonly TranscriptEntry[]): string {
   if (entries.length === 0) return "# Transcript\n\n_None._\n";
   const parts = entries.map(
-    (entry) =>
-      `## Question #${entry.number} — ${entry.step_id}\n\n${entry.body}\n\n### Answer\n\n${entry.answer ?? "_Not answered yet._"}\n`,
+    (entry) => `## Question #${entry.number} — ${entry.step_id}\n\n${entry.body}\n\n### Answer\n\n${entry.answer ?? "_Not answered yet._"}\n`,
   );
   return `# Transcript\n\n${parts.join("\n")}`;
 }

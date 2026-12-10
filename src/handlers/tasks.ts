@@ -36,8 +36,16 @@ async function requireKnownWorkflow(deps: HandlerDeps, slug: string): Promise<vo
 }
 
 async function taskBodies(db: Db, views: readonly TaskView[]): Promise<TaskBody[]> {
-  const questions = await openQuestionsOfTasks(db, views.map((view) => view.task.task_id));
-  return views.map((view) => taskBody(view, questions.filter((question) => question.task_id === view.task.task_id)));
+  const questions = await openQuestionsOfTasks(
+    db,
+    views.map((view) => view.task.task_id),
+  );
+  return views.map((view) =>
+    taskBody(
+      view,
+      questions.filter((question) => question.task_id === view.task.task_id),
+    ),
+  );
 }
 
 async function loadTask(db: Db, userId: string, taskId: string): Promise<TaskBody> {
@@ -74,11 +82,7 @@ function encodeCursor(view: TaskView): string {
   return Buffer.from(`${view.created_us}:${view.task.task_id}`, "utf8").toString("base64url");
 }
 
-export async function listTasks(
-  deps: HandlerDeps,
-  user: UserCaller,
-  query: TaskListQuery,
-): Promise<{ tasks: TaskBody[]; next_cursor: string | null }> {
+export async function listTasks(deps: HandlerDeps, user: UserCaller, query: TaskListQuery): Promise<{ tasks: TaskBody[]; next_cursor: string | null }> {
   const status = query.status === null ? null : (TASK_STATUSES.find((candidate) => candidate === query.status) ?? null);
   if (query.status !== null && status === null) throw invalidRequest("status is not a task status");
   await expireLapsed(deps, { userId: user.userId });

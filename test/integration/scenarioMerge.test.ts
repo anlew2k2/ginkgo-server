@@ -1,17 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  actors,
-  claim,
-  claimStep,
-  complete,
-  done,
-  runDetail,
-  runIntakeWithWorkspace,
-  SHA,
-  startTask,
-  stepOf,
-  stepStatuses,
-} from "../helpers/flow.ts";
+import { actors, claim, claimStep, complete, done, runDetail, runIntakeWithWorkspace, SHA, startTask, stepOf, stepStatuses } from "../helpers/flow.ts";
 import { createHarness, type Harness } from "../helpers/harness.ts";
 
 describe("code-writing steps and the merge queue", () => {
@@ -137,7 +125,12 @@ describe("code-writing steps and the merge queue", () => {
     const { runId, taskId } = await startTask(h, a.user.token);
     await runIntakeWithWorkspace(h, w);
     const plan = await claimStep(h, w, "build.plan");
-    await done(h, w, plan.attempt_id, { nodes: [{ id: "api", content: "api", writes_code: true }, { id: "doc", content: "doc" }] });
+    await done(h, w, plan.attempt_id, {
+      nodes: [
+        { id: "api", content: "api", writes_code: true },
+        { id: "doc", content: "doc" },
+      ],
+    });
     const api = await claimStep(h, w, "build.api");
     await done(h, w, api.attempt_id, { git: { head_commit: SHA("2") } });
 

@@ -38,12 +38,7 @@ function sameIntent(a: IntentRecord, stepId: string, b: WorkspaceInput): boolean
   );
 }
 
-export async function recordIntent(
-  deps: HandlerDeps,
-  worker: WorkerCaller,
-  attemptId: string,
-  input: WorkspaceInput,
-): Promise<IntentRecord> {
+export async function recordIntent(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, input: WorkspaceInput): Promise<IntentRecord> {
   if (input.integration_branch === "ginkgo" || input.integration_branch.startsWith("ginkgo/")) {
     throw invalidRequest("integration_branch may not be under ginkgo/");
   }

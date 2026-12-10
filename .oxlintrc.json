@@ -3,10 +3,13 @@
   "plugins": [
     "typescript",
     "unicorn",
-    "import"
+    "oxc",
+    "import",
+    "vitest"
   ],
   "categories": {
-    "correctness": "error"
+    "correctness": "error",
+    "suspicious": "error"
   },
   "rules": {
     "typescript/no-floating-promises": "error",
@@ -24,6 +27,9 @@
     "eqeqeq": "error",
     "no-empty": "error",
     "no-throw-literal": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "no-console": "off",
     "unicorn/prefer-node-protocol": "error",
     "import/no-cycle": "error"
   },
@@ -34,14 +40,18 @@
         "test/**/*.ts"
       ],
       "rules": {
-        "typescript/no-non-null-assertion": "off",
         "typescript/no-explicit-any": "off",
-        "typescript/no-unsafe-member-access": "off"
+        "typescript/no-non-null-assertion": "off",
+        "typescript/await-thenable": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-type-assertion": "off"
       }
     }
   ],
   "ignorePatterns": [
     "node_modules",
-    "dist"
+    "dist",
+    "coverage",
+    "src/transports/contract/schemas.generated.ts"
   ]
 }

@@ -20,7 +20,9 @@
     "gen:schemas": "node scripts/gen-schemas.ts",
     "test:unit": "vitest run src",
     "test": "vitest run",
-    "check": "pnpm typecheck && pnpm lint && pnpm check:size && pnpm check:imports && pnpm check:schemas && pnpm test:unit"
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm check:size && pnpm check:imports && pnpm check:schemas && pnpm test:unit",
+    "format": "prettier --write \"**/*.ts\"",
+    "format:check": "prettier --check \"**/*.ts\""
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
@@ -34,6 +36,7 @@
     "@types/node": "24.19.4",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
+    "prettier": "3.10.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

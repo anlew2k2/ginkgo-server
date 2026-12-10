@@ -97,7 +97,10 @@ describe("complete: idempotency, closing rules, shape rules and size", () => {
     const check = await claimStep(h, a.worker.token, "intake.check");
     await complete(h, a.worker.token, check.attempt_id, { outcome: "NO_OP" });
     const synthesis = await claimStep(h, a.worker.token, "intake.synthesis");
-    const bad = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token: a.worker.token, body: { ...WORKSPACE, integration_branch: "ginkgo/x" } });
+    const bad = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, {
+      token: a.worker.token,
+      body: { ...WORKSPACE, integration_branch: "ginkgo/x" },
+    });
     expect(bad.status).toBe(400);
     const first = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token: a.worker.token, body: WORKSPACE });
     const same = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token: a.worker.token, body: WORKSPACE });

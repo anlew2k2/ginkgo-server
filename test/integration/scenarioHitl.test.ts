@@ -32,14 +32,17 @@ describe("HITL questions, answers and notifications", () => {
     });
     let task = await h.call("GET", `/tasks/${taskId}`, { token: a.user.token });
     expect(task.body).toMatchObject({ status: "WAITING_FOR_HITL", reason: "WAITING_FOR_ANSWER" });
-    expect(task.body.open_questions).toEqual([
-      { number: 1, step_id: "only.synthesis", body: "1. Which database?", opened_at: expect.any(String) },
-    ]);
+    expect(task.body.open_questions).toEqual([{ number: 1, step_id: "only.synthesis", body: "1. Which database?", opened_at: expect.any(String) }]);
     expect((await runDetail(h, a.user.token, runId)).open_questions).toHaveLength(1);
 
     const noKey = await h.call("POST", `/tasks/${taskId}/answers`, { token: a.user.token, body: { answers: [{ question: 1, text: "x" }] } });
     expect(noKey.status).toBe(400);
-    const body = { answers: [{ question: 1, text: "PostgreSQL" }, { question: 7, text: "?" }] };
+    const body = {
+      answers: [
+        { question: 1, text: "PostgreSQL" },
+        { question: 7, text: "?" },
+      ],
+    };
     const answered = await h.call("POST", `/tasks/${taskId}/answers`, { token: a.user.token, body, headers: { "idempotency-key": "k1" } });
     expect(answered.status).toBe(200);
     expect(answered.body.results).toEqual([

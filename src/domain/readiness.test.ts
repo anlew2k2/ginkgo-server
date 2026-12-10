@@ -51,7 +51,12 @@ describe("readySteps", () => {
   });
 
   it("only considers the running stage and never readies on cycles or unknown dependencies", () => {
-    const steps = [step("s.a", { depends_on: ["s.b"] }), step("s.b", { depends_on: ["s.a"] }), step("s.x", { depends_on: ["s.missing"] }), step("t.y", { stage_index: 1 })];
+    const steps = [
+      step("s.a", { depends_on: ["s.b"] }),
+      step("s.b", { depends_on: ["s.a"] }),
+      step("s.x", { depends_on: ["s.missing"] }),
+      step("t.y", { stage_index: 1 }),
+    ];
     expect(readySteps(steps, 0)).toEqual([]);
     expect(readySteps(steps, 1)).toEqual(["t.y"]);
   });

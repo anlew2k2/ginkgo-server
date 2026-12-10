@@ -4,14 +4,7 @@ import { ApiError, invalidState } from "../../domain/errors.ts";
 import type { PendingMergeRecord, RunRecord, StepRecord } from "../../domain/entities.ts";
 import type { MergeRefInput, PendingMergeInput } from "../../domain/requests.ts";
 import type { Db, Tx } from "../../repositories/db.ts";
-import {
-  addDependencyToDependents,
-  findStep,
-  insertSteps,
-  listSteps,
-  pendingMergeSteps,
-  setMergeState,
-} from "../../repositories/graph.ts";
+import { addDependencyToDependents, findStep, insertSteps, listSteps, pendingMergeSteps, setMergeState } from "../../repositories/graph.ts";
 import { advanceIntegrationHead, insertEvent, lockRun, reserveOrdinals, setPendingMerge } from "../../repositories/runs.ts";
 import type { Effects, HandlerDeps, WorkerCaller } from "../context.ts";
 import { committedError, ok, transact } from "../transaction.ts";
@@ -56,12 +49,7 @@ async function stepOf(tx: Db, run: RunRecord, stepId: string): Promise<StepRecor
   return findStep(tx, run.run_id, stepId);
 }
 
-export async function recordPendingMerge(
-  deps: HandlerDeps,
-  worker: WorkerCaller,
-  attemptId: string,
-  input: PendingMergeInput,
-): Promise<MergeStateView> {
+export async function recordPendingMerge(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, input: PendingMergeInput): Promise<MergeStateView> {
   return withMergeAttempt(deps, worker, attemptId, "pending-merge", async (tx, { run }) => {
     const step = await stepOf(tx, run, input.step_id);
     if (step === null || step.merge_state !== "PENDING") throw headMismatch(`step ${input.step_id} is not waiting to merge`);
@@ -109,15 +97,10 @@ export interface ConflictResult {
 }
 
 function latestResolve(steps: readonly StepRecord[], stepId: string): StepRecord | undefined {
-  return steps.filter((step) => step.resolves_step_id === stepId).sort((a, b) => b.ordinal - a.ordinal)[0];
+  return steps.filter((step) => step.resolves_step_id === stepId).toSorted((a, b) => b.ordinal - a.ordinal)[0];
 }
 
-export async function recordConflict(
-  deps: HandlerDeps,
-  worker: WorkerCaller,
-  attemptId: string,
-  input: { step_id: string },
-): Promise<ConflictResult> {
+export async function recordConflict(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, input: { step_id: string }): Promise<ConflictResult> {
   return withMergeAttempt(deps, worker, attemptId, "conflict", async (tx, { run }, effects) => {
     const steps = await listSteps(tx, run.run_id);
     const step = steps.find((candidate) => candidate.step_id === input.step_id);

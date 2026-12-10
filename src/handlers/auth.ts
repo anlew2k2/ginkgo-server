@@ -27,11 +27,7 @@ export async function authenticateUser(deps: HandlerDeps, authorization: string 
   return { userId: user.user_id };
 }
 
-export async function authenticateWorker(
-  deps: HandlerDeps,
-  authorization: string | null,
-  workerVersion: string | null,
-): Promise<WorkerCaller> {
+export async function authenticateWorker(deps: HandlerDeps, authorization: string | null, workerVersion: string | null): Promise<WorkerCaller> {
   const token = bearer(authorization);
   if (!token.startsWith(WORKER_PREFIX)) throw unauthorized();
   const hash = sha256Hex(token);

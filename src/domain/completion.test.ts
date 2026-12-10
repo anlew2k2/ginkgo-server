@@ -27,9 +27,7 @@ function codeOf(fn: () => void): string | null {
 describe("checkCompletionShape", () => {
   it("requires failure exactly with FAILED", () => {
     expect(codeOf(() => checkCompletionShape({ ...base, outcome: "FAILED" }, { kind: "STEP", stepType: "task" }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape({ ...base, failure: { cause: "GIT", detail: "" } }, { kind: "STEP", stepType: "task" }))).toBe(
-      "INVALID_REQUEST",
-    );
+    expect(codeOf(() => checkCompletionShape({ ...base, failure: { cause: "GIT", detail: "" } }, { kind: "STEP", stepType: "task" }))).toBe("INVALID_REQUEST");
   });
 
   it("allows nodes only on plan or synthesis DONE and stage_result only on synthesis", () => {
@@ -51,6 +49,10 @@ describe("checkCompletionShape", () => {
   });
 });
 
+function planNode(id: string, depends_on: string[] = []) {
+  return { id, content: "c", depends_on, writes_code: false, actions: [] };
+}
+
 describe("checkNodes", () => {
   const context = {
     stageId: "build",
@@ -62,24 +64,23 @@ describe("checkNodes", () => {
       { local_id: "x", type: "task" as const },
     ],
   };
-  const node = (id: string, depends_on: string[] = []) => ({ id, content: "c", depends_on, writes_code: false, actions: [] });
 
   it("rejects reserved ids, duplicates and bad dependencies with 400", () => {
-    expect(codeOf(() => checkNodes([node("lock")], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([node("synthesis-2")], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([node("a"), node("a")], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([node("a", ["missing"])], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([node("a", ["synthesis"])], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("lock")], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("synthesis-2")], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("a"), planNode("a")], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("a", ["missing"])], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("a", ["synthesis"])], context))).toBe("INVALID_REQUEST");
   });
 
   it("rejects dependency cycles among new nodes with 400", () => {
-    expect(codeOf(() => checkNodes([node("a", ["b"]), node("b", ["a"])], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([node("a", ["a"])], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([node("a", ["c"]), node("b", ["a"]), node("c", ["b", "plan"])], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("a", ["b"]), planNode("b", ["a"])], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("a", ["a"])], context))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkNodes([planNode("a", ["c"]), planNode("b", ["a"]), planNode("c", ["b", "plan"])], context))).toBe("INVALID_REQUEST");
   });
 
   it("rejects a collision with an existing key with 409 and accepts valid graphs", () => {
-    expect(codeOf(() => checkNodes([node("x")], context))).toBe("INVALID_STATE");
-    expect(codeOf(() => checkNodes([node("a", ["plan", "x", "b"]), node("b")], context))).toBeNull();
+    expect(codeOf(() => checkNodes([planNode("x")], context))).toBe("INVALID_STATE");
+    expect(codeOf(() => checkNodes([planNode("a", ["plan", "x", "b"]), planNode("b")], context))).toBeNull();
   });
 });

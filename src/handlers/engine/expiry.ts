@@ -8,10 +8,7 @@ import { expireAttempt } from "./failures.ts";
 import { settleRun } from "./runState.ts";
 
 /** Expires up to EXPIRY_BATCH lapsed attempts matching the filter, one transaction each. */
-export async function expireLapsed(
-  deps: HandlerDeps,
-  filter: { runIds?: readonly string[]; userId?: string; taskId?: string },
-): Promise<void> {
+export async function expireLapsed(deps: HandlerDeps, filter: { runIds?: readonly string[]; userId?: string; taskId?: string }): Promise<void> {
   const lapsed = await findLapsedAttempts(deps.sql, filter, EXPIRY_BATCH);
   for (const item of lapsed) {
     await transact(deps, "lease-expired", async (tx, effects) => {

@@ -87,12 +87,7 @@ async function apply(tx: Tx, run: RunRecord, attempt: AttemptRecord, step: StepR
   return applyStepOutcome({ tx, run, attempt, step, body, effects });
 }
 
-export async function completeAttempt(
-  deps: HandlerDeps,
-  worker: WorkerCaller,
-  attemptId: string,
-  body: CompletionInput,
-): Promise<CompletionAck> {
+export async function completeAttempt(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, body: CompletionInput): Promise<CompletionAck> {
   const requestHash = sha256Hex(canonicalJson(body));
   return transact(deps, "complete", async (tx, effects) => {
     const locked = await lockOwnedAttempt(tx, worker, attemptId);

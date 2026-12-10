@@ -38,16 +38,7 @@ export type AttemptStatus = (typeof ATTEMPT_STATUSES)[number];
 export const OUTCOMES = ["DONE", "NO_OP", "NEEDS_HUMAN", "FAILED", "CANCELLED"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
-export const FAILURE_CAUSES = [
-  "PROVIDER",
-  "INVALID_OUTPUT",
-  "TIMEOUT",
-  "GIT",
-  "HARNESS",
-  "NO_ACCESS",
-  "START_COMMIT_MISSING",
-  "INTEGRATION_DIVERGED",
-] as const;
+export const FAILURE_CAUSES = ["PROVIDER", "INVALID_OUTPUT", "TIMEOUT", "GIT", "HARNESS", "NO_ACCESS", "START_COMMIT_MISSING", "INTEGRATION_DIVERGED"] as const;
 export type FailureCause = (typeof FAILURE_CAUSES)[number];
 
 /** Causes that count against `step_attempts` (protocol §8). */

@@ -10,7 +10,10 @@ const SUMMARY_LIMIT = 500;
 
 function title(content: string): string {
   const line = content.split("\n").find((candidate) => candidate.trim().length > 0) ?? "";
-  return line.replace(/^#+\s*/, "").trim().slice(0, 200);
+  return line
+    .replace(/^#+\s*/, "")
+    .trim()
+    .slice(0, 200);
 }
 
 /** Records the event row and queues the webhook for after commit. */

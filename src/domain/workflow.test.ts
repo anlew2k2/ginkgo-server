@@ -77,7 +77,7 @@ describe("decodeWorkflowIndex", () => {
     const index = decodeWorkflowIndex(valid);
     expect(index.stages[0]?.steps[1]).toMatchObject({ depends_on: ["plan"], writes_code: true });
     expect(actionCatalogue(index)).toEqual(["ask-human", "review-diff", "run-lint"]);
-    expect(versionFilePaths(index).sort()).toEqual([
+    expect(versionFilePaths(index).toSorted()).toEqual([
       "README.md",
       "actions/ask-human.md",
       "actions/review-diff.md",

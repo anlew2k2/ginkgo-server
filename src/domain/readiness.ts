@@ -55,9 +55,7 @@ export function readySteps(steps: readonly GraphStep[], runningStageIndex: numbe
   const satisfied = createSatisfaction(steps);
   const mergePending = steps.some((step) => step.merge_state === "PENDING");
   const ready: string[] = [];
-  const candidates = steps
-    .filter((step) => step.stage_index === runningStageIndex && step.status === "PENDING")
-    .sort((a, b) => a.ordinal - b.ordinal);
+  const candidates = steps.filter((step) => step.stage_index === runningStageIndex && step.status === "PENDING").toSorted((a, b) => a.ordinal - b.ordinal);
   for (const step of candidates) {
     if (step.type === "synthesis") {
       const others = steps.filter((other) => other.stage_index === runningStageIndex && other.step_id !== step.step_id);

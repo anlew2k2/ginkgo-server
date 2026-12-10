@@ -160,7 +160,7 @@ export function decodeWorkflowIndex(value: unknown): WorkflowIndex {
 export function actionCatalogue(index: WorkflowIndex): string[] {
   const all = new Set<string>(index.actions);
   for (const stage of index.stages) for (const step of stage.steps) for (const action of step.actions) all.add(action);
-  return [...all].sort();
+  return [...all].toSorted();
 }
 
 /** Paths of the version file set (protocol §1), unique, in no particular order. */
@@ -181,7 +181,7 @@ function compareUtf8(a: string, b: string): number {
 /** `workflow_hash` of a file set: sha256 over `<path>\n<length>\n<content>\n` per file sorted by UTF-8 path bytes. */
 export function workflowHash(files: readonly WorkflowFile[]): string {
   const hash = createHash("sha256");
-  for (const file of [...files].sort((a, b) => compareUtf8(a.path, b.path))) {
+  for (const file of [...files].toSorted((a, b) => compareUtf8(a.path, b.path))) {
     hash.update(`${file.path}\n${file.content.byteLength}\n`, "utf8");
     hash.update(file.content);
     hash.update("\n", "utf8");

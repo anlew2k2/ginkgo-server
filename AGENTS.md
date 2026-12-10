@@ -10,7 +10,8 @@ Contract (fixed, owned by the orchestrator, do not edit): `docs/openapi.yaml`, `
 | Purpose | Command |
 | --- | --- |
 | Install | `pnpm install --frozen-lockfile` |
-| All local checks | `pnpm check` (typecheck, oxlint type-aware, 512-line size check, import layering, generated-schema drift, unit tests) |
+| All local checks | `pnpm check` (typecheck, oxlint type-aware, format check, 512-line size check, import layering, generated-schema drift, unit tests) |
+| Format | `pnpm format` (Prettier (`.prettierrc.json`, width 160), `.ts` files only); `pnpm format:check` in `check` |
 | All tests | `pnpm test` (unit + integration; needs PostgreSQL, see below) |
 | Unit tests | `pnpm test:unit` (`src/**/*.test.ts`, no database) |
 | Migrate | `pnpm migrate` (needs `DATABASE_URL`) |

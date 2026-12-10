@@ -17,10 +17,7 @@ export interface TaskView {
   created_us: string;
 }
 
-export async function insertTask(
-  db: Db,
-  input: { userId: string; content: string; priority: Priority; workflow: string },
-): Promise<TaskRecord> {
+export async function insertTask(db: Db, input: { userId: string; content: string; priority: Priority; workflow: string }): Promise<TaskRecord> {
   const rows = await db<DbRow[]>`insert into tasks (user_id, content, priority, workflow_slug)
     values (${input.userId}, ${input.content}, ${input.priority}, ${input.workflow}) returning *`;
   const row = rows[0];
@@ -41,11 +38,7 @@ export async function findTask(db: Db, taskId: string): Promise<TaskRecord | nul
   return row === undefined ? null : decodeTask(row);
 }
 
-export async function updateTask(
-  db: Db,
-  taskId: string,
-  patch: { content: string; priority: Priority; workflow: string },
-): Promise<TaskRecord> {
+export async function updateTask(db: Db, taskId: string, patch: { content: string; priority: Priority; workflow: string }): Promise<TaskRecord> {
   const rows = await db<DbRow[]>`update tasks set content = ${patch.content}, priority = ${patch.priority},
       workflow_slug = ${patch.workflow}, updated_at = clock_timestamp()
     where task_id = ${taskId} returning *`;

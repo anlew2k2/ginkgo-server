@@ -11,7 +11,7 @@ import type {
   UsageInput,
 } from "../../domain/requests.ts";
 import { FAILURE_CAUSES, OUTCOMES, PRIORITIES, WORKER_MODES } from "../../domain/vocabulary.ts";
-import { asArray, asInteger, asNullableString, asOneOf, asRecord, asString, asStringArray, type UnknownRecord } from "../../lib/decode.ts";
+import { asArray, asBoolean, asInteger, asNullableString, asOneOf, asRecord, asString, asStringArray, type UnknownRecord } from "../../lib/decode.ts";
 import { validateContract } from "./validate.ts";
 
 function body(name: string, value: unknown): UnknownRecord {
@@ -109,6 +109,7 @@ export function decodeCompletion(value: unknown): CompletionInput {
       failure === null ? null : { cause: asOneOf(failure["cause"], FAILURE_CAUSES, "failure.cause"), detail: asString(failure["detail"], "failure.detail") },
     nodes: record["nodes"] === undefined ? null : asArray(record["nodes"], "nodes").map(decodeNode),
     stage_result: record["stage_result"] === undefined ? null : asOneOf(record["stage_result"], ["PASS", "NO_OP"] as const, "stage_result"),
+    finish_run: record["finish_run"] === undefined ? false : asBoolean(record["finish_run"], "finish_run"),
     usage: decodeUsage(record["usage"]),
     workflow_version: asString(record["workflow_version"], "workflow_version"),
     result_md: asString(record["result_md"], "result_md"),

@@ -16,16 +16,16 @@ function title(content: string): string {
     .slice(0, 200);
 }
 
-/** Records the event row and queues the webhook for after commit. */
+/** Records the event row (with `payload` besides the summary) and queues the webhook for after commit. */
 export async function queueNotification(
   tx: Db,
   effects: Effects,
-  event: { kind: NotificationEvent; runId: string; taskId: string; detail: string },
+  event: { kind: NotificationEvent; runId: string; taskId: string; detail: string; payload?: Record<string, unknown> },
 ): Promise<void> {
   const task = await findTask(tx, event.taskId);
   if (task === null) throw new Error(`task ${event.taskId} of run ${event.runId} is missing`);
   const summary = `${event.detail} — task "${title(task.content)}"`.slice(0, SUMMARY_LIMIT);
-  await insertEvent(tx, event.runId, event.kind, { summary });
+  await insertEvent(tx, event.runId, event.kind, { ...event.payload, summary });
   effects.notifications.push({ event: event.kind, task_id: task.task_id, run_id: event.runId, summary, user_id: task.user_id });
 }
 

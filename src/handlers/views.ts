@@ -86,6 +86,8 @@ export interface AttemptBody {
 }
 
 export interface RunDetailBody extends RunBody {
+  /** The stage whose synthesis ended the run early with `finish_run`; null otherwise. */
+  finished_early_at_stage: string | null;
   stages: StageBody[];
   attempts: AttemptBody[];
   open_questions: QuestionView[];
@@ -174,8 +176,11 @@ export function runDetailBody(
   attempts: readonly AttemptRecord[],
   openQuestions: readonly QuestionRecord[],
 ): RunDetailBody {
+  // A DONE run that opened fewer stages than its workflow has was finished early by its last stage's synthesis.
+  const earlyStage = run.status === "DONE" && stages.length < run.stage_count ? (stages.at(-1)?.stage_id ?? null) : null;
   return {
     ...runBody(run, workerName),
+    finished_early_at_stage: earlyStage,
     stages: stages.map((stage) => ({
       stage_id: stage.stage_id,
       index: stage.stage_index,

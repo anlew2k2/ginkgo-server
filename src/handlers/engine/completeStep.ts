@@ -76,16 +76,18 @@ async function replan(apply: StepApply, index: WorkflowIndex, nodes: readonly No
   ]);
 }
 
-/** Closes the stage with the synthesis result and opens the next one, or finishes the run. */
+/** Closes the stage with the synthesis result and opens the next one, or finishes the run (after the last stage, or
+ * at once with `finish_run`). */
 async function closeStageAndAdvance(apply: StepApply, index: WorkflowIndex, status: "PASS" | "NO_OP"): Promise<void> {
   const { tx, run, step, body } = apply;
   await closeStage(tx, run.run_id, step.stage_index, status, body.result_md);
   const next = step.stage_index + 1;
-  if (next < run.stage_count) {
+  const isLast = next >= run.stage_count;
+  if (!isLast && !body.finish_run) {
     await openStage(tx, run.run_id, index, next);
     return;
   }
-  await finishRunDone(tx, run, apply.effects);
+  await finishRunDone(tx, run, apply.effects, isLast ? null : findStage(index, step.stage_index).id);
 }
 
 async function applySuccess(apply: StepApply): Promise<void> {

@@ -19,6 +19,9 @@ export function checkCompletionShape(body: CompletionInput, type: StepType): voi
       throw invalidRequest("a synthesis DONE carries exactly one of non-empty nodes or stage_result");
     }
   }
+  if (body.finish_run && !(type === "synthesis" && body.outcome === "DONE" && body.stage_result !== null)) {
+    throw invalidRequest("finish_run is accepted only on a synthesis DONE with stage_result");
+  }
 }
 
 export interface NodeContext {

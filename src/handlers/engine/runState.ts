@@ -54,10 +54,21 @@ export async function failRun(tx: Db, run: RunRecord, reason: RunReason, effects
   await queueNotification(tx, effects, { kind: "RUN_FAILED", runId: run.run_id, taskId: run.task_id, detail: `Run failed (${reason})` });
 }
 
-export async function finishRunDone(tx: Db, run: RunRecord, effects: Effects): Promise<void> {
+/**
+ * Finishes the run DONE. `finishedEarlyAtStage` names the stage whose synthesis ended the run before its last stage
+ * (`finish_run`, protocol §6); the RUN_DONE event records it.
+ */
+export async function finishRunDone(tx: Db, run: RunRecord, effects: Effects, finishedEarlyAtStage: string | null = null): Promise<void> {
   await setRunStatus(tx, run.run_id, "DONE");
   await closeOpenQuestions(tx, run.run_id);
-  await queueNotification(tx, effects, { kind: "RUN_DONE", runId: run.run_id, taskId: run.task_id, detail: "Run done" });
+  const early = finishedEarlyAtStage !== null;
+  await queueNotification(tx, effects, {
+    kind: "RUN_DONE",
+    runId: run.run_id,
+    taskId: run.task_id,
+    detail: early ? `Run done (finished early at stage ${finishedEarlyAtStage})` : "Run done",
+    payload: early ? { finished_early_at_stage: finishedEarlyAtStage } : {},
+  });
 }
 
 async function finishCancel(tx: Db, run: RunRecord, effects: Effects): Promise<void> {

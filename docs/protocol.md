@@ -108,6 +108,8 @@ Several steps of a run may be `READY` at once; the claim still runs them one at 
 
 **Synthesis `DONE` with `stage_result`, or synthesis `NO_OP`:** the synthesis step becomes `DONE` (or `NO_OP`); the stage becomes `PASS`/`NO_OP` and stores the attempt's `result_md` as the stage result. The next stage opens; after the last stage, the run becomes `DONE`.
 
+**Finishing early (`finish_run`):** a synthesis `DONE` with `stage_result` and `finish_run: true` closes its stage as above, then the run becomes `DONE` (reason null) in the same transaction instead of opening the next stage: no later stage is ever created, open questions close, and `RUN_DONE` is notified with the event payload `finished_early_at_stage: <stage_id>`. The run detail shows `finished_early_at_stage` (a `DONE` run with fewer stages than its workflow). On the last stage `finish_run` changes nothing.
+
 **Run result** (`GET /runs/{id}/result`): the result of the last stage that closed with one, that is a `PASS`/`NO_OP` stage, or the `FAILED` stage of a `BLOCKED` attempt (its report, section 8); null before.
 
 ## 7. Claims, run holding and releases (NG1, NG3, NG4, NG8, NG9)
@@ -128,13 +130,13 @@ Several steps of a run may be `READY` at once; the claim still runs them one at 
 
 Order of checks: attempt exists and belongs to the worker (`404`) → closed by the server (status `LEASE_LOST`, or closed without a stored response: a user release): `409 LEASE_LOST` → already closed otherwise: same body hash replays the stored response, else `409 ATTEMPT_CLOSED` → lease passed: expire, `409 LEASE_LOST` → shape rules (`400`) → apply.
 
-Shape rules: `failure` present iff `outcome = FAILED`. `nodes` only on plan or synthesis with `DONE`. `stage_result` only on synthesis; synthesis `DONE` has exactly one of non-empty `nodes` or `stage_result`. Unknown fields (the API 2.0 `workspaces` and `git`) are rejected by the schema (`400`).
+Shape rules: `failure` present iff `outcome = FAILED`. `nodes` only on plan or synthesis with `DONE`. `stage_result` only on synthesis; synthesis `DONE` has exactly one of non-empty `nodes` or `stage_result`. `finish_run: true` only on a synthesis `DONE` with `stage_result` (section 6). Unknown fields (the API 2.0 `workspaces` and `git`) are rejected by the schema (`400`).
 
 Apply, for an attempt of a non-terminal run:
 
 | Outcome | Effect |
 | --- | --- |
-| `DONE` | Step `DONE`; plan/synthesis rules of section 6 |
+| `DONE` | Step `DONE`; plan/synthesis rules of section 6 (including `finish_run`) |
 | `NO_OP` | Step `NO_OP` (synthesis: stage `NO_OP`) |
 | `NEEDS_HUMAN` | Step `WAITING_FOR_HITL`; open question number `task.next_question_number++` with `body = result_md` |
 | `FAILED` counted (`PROVIDER`, `INVALID_OUTPUT`, `TIMEOUT`, `HARNESS`) or `LEASE_LOST` | `failed_attempts += 1`; below `step_attempts`: step `READY`; else step `FAILED`, stage `FAILED`, run `FAILED` (`STEP_ATTEMPTS_EXHAUSTED`) |

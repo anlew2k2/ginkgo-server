@@ -751,7 +751,7 @@ export const CONTRACT_SCHEMA = {
         "workflow_version",
         "result_md"
       ],
-      "description": "Rules the server applies verbatim (A1, O4):\n- Plan DONE: `nodes` (may be empty) are added to the stage with source PLAN.\n- Synthesis DONE: either `nodes` (replan: nodes with source REPLAN plus a new synthesis) or `stage_result`\n  (closes the stage; the next stage's declared steps are created; the last stage closing makes the run DONE).\n  Outcome NO_OP on a synthesis closes the stage with NO_OP.\n- NEEDS_HUMAN opens one question whose body is `result_md`.\n- CANCELLED puts the step back to READY without counting it (CANCELLED in a CANCELLING run).\n",
+      "description": "Rules the server applies verbatim (A1, O4):\n- Plan DONE: `nodes` (may be empty) are added to the stage with source PLAN.\n- Synthesis DONE: either `nodes` (replan: nodes with source REPLAN plus a new synthesis) or `stage_result`\n  (closes the stage; the next stage's declared steps are created; the last stage closing makes the run DONE).\n  Outcome NO_OP on a synthesis closes the stage with NO_OP.\n- `finish_run: true` on a synthesis DONE with `stage_result` closes the stage and ends the run DONE at once: no\n  later stage opens (for example when the task turns out not to be needed). Rejected with 400 anywhere else.\n  On the last stage it changes nothing.\n- NEEDS_HUMAN opens one question whose body is `result_md`.\n- CANCELLED puts the step back to READY without counting it (CANCELLED in a CANCELLING run).\n",
       "properties": {
         "outcome": {
           "$ref": "#/$defs/Outcome"
@@ -786,6 +786,11 @@ export const CONTRACT_SCHEMA = {
             "PASS",
             "NO_OP"
           ]
+        },
+        "finish_run": {
+          "type": "boolean",
+          "default": false,
+          "description": "Only on a synthesis with outcome DONE and `stage_result`; ends the run DONE after this stage."
         },
         "usage": {
           "$ref": "#/$defs/Usage"
@@ -1091,11 +1096,19 @@ export const CONTRACT_SCHEMA = {
         {
           "type": "object",
           "required": [
+            "finished_early_at_stage",
             "stages",
             "attempts",
             "open_questions"
           ],
           "properties": {
+            "finished_early_at_stage": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The stage whose synthesis ended the run early with `finish_run`; null otherwise."
+            },
             "stages": {
               "type": "array",
               "description": "Stages created so far, in order",

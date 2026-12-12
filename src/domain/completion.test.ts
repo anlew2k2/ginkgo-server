@@ -8,6 +8,7 @@ const base: CompletionInput = {
   failure: null,
   nodes: null,
   stage_result: null,
+  finish_run: false,
   usage: null,
   workflow_version: "v1.0.0",
   result_md: "",
@@ -42,6 +43,20 @@ describe("checkCompletionShape", () => {
 function planNode(id: string, depends_on: string[] = []) {
   return { id, content: "c", depends_on, actions: [] };
 }
+
+describe("finish_run", () => {
+  it("is accepted only on a synthesis DONE with stage_result", () => {
+    const finishing = { ...base, finish_run: true };
+    expect(codeOf(() => checkCompletionShape({ ...finishing, stage_result: "PASS" }, "synthesis"))).toBeNull();
+    expect(codeOf(() => checkCompletionShape({ ...finishing, stage_result: "NO_OP" }, "synthesis"))).toBeNull();
+    expect(codeOf(() => checkCompletionShape({ ...finishing, nodes: [{ id: "a", content: "x", depends_on: [], actions: [] }] }, "synthesis"))).toBe(
+      "INVALID_REQUEST",
+    );
+    expect(codeOf(() => checkCompletionShape({ ...finishing, outcome: "NO_OP" }, "synthesis"))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape(finishing, "task"))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape({ ...finishing, nodes: [] }, "plan"))).toBe("INVALID_REQUEST");
+  });
+});
 
 describe("checkNodes", () => {
   const context = {

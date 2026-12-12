@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { actors, claim, claimStep, done, runDetail, startTask, stepStatuses, type Actors } from "../helpers/flow.ts";
+import { actors, claim, claimStep, complete, done, runDetail, runEvents, startTask, stepStatuses, type Actors } from "../helpers/flow.ts";
 import { createHarness, type Harness } from "../helpers/harness.ts";
 
 describe("full run: plan, nodes, synthesis, next stage, DONE", () => {
@@ -81,6 +81,7 @@ describe("full run: plan, nodes, synthesis, next stage, DONE", () => {
     detail = await runDetail(h, a.user.token, runId);
     expect(detail.status).toBe("DONE");
     expect(detail.worker).toEqual({ name: "alice-worker" });
+    expect(detail.finished_early_at_stage).toBeNull();
     expect(detail.stages.map((stage: { status: string }) => stage.status)).toEqual(["PASS", "NO_OP", "PASS"]);
     const task = await h.call("GET", `/tasks/${taskId}`, { token: a.user.token });
     expect(task.body).toMatchObject({ status: "DONE", reason: null, latest_run_id: runId, open_questions: [] });
@@ -89,5 +90,43 @@ describe("full run: plan, nodes, synthesis, next stage, DONE", () => {
     const again = await h.call("POST", `/tasks/${taskId}/start`, { token: a.user.token });
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe("INVALID_STATE");
+  });
+
+  it("ends the run early when a synthesis sends finish_run, and rejects finish_run elsewhere", async () => {
+    const { taskId, runId } = await startTask(h, a.user.token);
+    const plan = await claimStep(h, a.worker.token, "intake.plan");
+    const onPlan = await complete(h, a.worker.token, plan.attempt_id, { outcome: "DONE", nodes: [], finish_run: true });
+    expect(onPlan.status).toBe(400);
+    await done(h, a.worker.token, plan.attempt_id, { nodes: [] });
+    const check = await claimStep(h, a.worker.token, "intake.check");
+    expect((await complete(h, a.worker.token, check.attempt_id, { outcome: "DONE", finish_run: true })).status).toBe(400);
+    await done(h, a.worker.token, check.attempt_id);
+    const synthesis = await claimStep(h, a.worker.token, "intake.synthesis");
+    const withoutResult = await complete(h, a.worker.token, synthesis.attempt_id, { outcome: "DONE", nodes: [{ id: "x", content: "x" }], finish_run: true });
+    expect(withoutResult.status).toBe(400);
+    const notBoolean = await complete(h, a.worker.token, synthesis.attempt_id, { outcome: "DONE", stage_result: "PASS", finish_run: "yes" });
+    expect(notBoolean.status).toBe(400);
+    const ack = await done(h, a.worker.token, synthesis.attempt_id, { stage_result: "PASS", result_md: "Not needed: already done.", finish_run: true });
+    expect(ack).toMatchObject({ status: "DONE", step_status: "DONE", run_status: "DONE" });
+
+    const detail = await runDetail(h, a.user.token, runId);
+    expect(detail).toMatchObject({ status: "DONE", reason: null, finished_early_at_stage: "intake" });
+    expect(detail.stages.map((stage: { stage_id: string; status: string }) => `${stage.stage_id}:${stage.status}`)).toEqual(["intake:PASS"]);
+    expect(await claim(h, a.worker.token)).toBeNull();
+    const result = await h.call("GET", `/runs/${runId}/result`, { token: a.user.token });
+    expect(result.body).toEqual({ run_id: runId, status: "DONE", result_md: "Not needed: already done." });
+    expect((await h.call("GET", `/tasks/${taskId}`, { token: a.user.token })).body).toMatchObject({ status: "DONE", reason: null });
+    const runDone = (await runEvents(h, runId)).filter((event) => event.kind === "RUN_DONE");
+    expect(runDone).toEqual([{ kind: "RUN_DONE", payload: { finished_early_at_stage: "intake", summary: expect.stringContaining("finished early") } }]);
+  });
+
+  it("treats finish_run on the last stage as a normal finish", async () => {
+    const { runId } = await startTask(h, a.user.token, "quick");
+    const only = await claimStep(h, a.worker.token, "only.synthesis");
+    const ack = await done(h, a.worker.token, only.attempt_id, { stage_result: "NO_OP", result_md: "last", finish_run: true });
+    expect(ack.run_status).toBe("DONE");
+    expect((await runDetail(h, a.user.token, runId)).finished_early_at_stage).toBeNull();
+    const runDone = (await runEvents(h, runId)).filter((event) => event.kind === "RUN_DONE");
+    expect(runDone).toEqual([{ kind: "RUN_DONE", payload: { summary: expect.any(String) } }]);
   });
 });

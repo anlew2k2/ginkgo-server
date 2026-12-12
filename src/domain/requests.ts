@@ -54,6 +54,8 @@ export interface CompletionInput {
   failure: { cause: FailureCause; detail: string } | null;
   nodes: NodeInput[] | null;
   stage_result: "PASS" | "NO_OP" | null;
+  /** A synthesis DONE with `stage_result` ends the run after this stage: no later stage opens (W3). */
+  finish_run: boolean;
   usage: UsageInput | null;
   workflow_version: string;
   result_md: string;

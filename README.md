@@ -61,6 +61,28 @@ SQL
 echo "user token: $USER_TOKEN"; echo "worker token: $WORKER_TOKEN"
 ```
 
+## Use from Claude Code (MCP)
+
+Users hand work to Ginkgo from Claude Code through the MCP endpoint `/mcp` (tools in [docs/mcp.md](docs/mcp.md)),
+authenticated with their user token:
+
+```sh
+claude mcp add --transport http ginkgo http://localhost:3000/mcp --header "Authorization: Bearer $USER_TOKEN"
+```
+
+(or an `mcpServers` entry `{"type": "http", "url": ".../mcp", "headers": {"Authorization": "Bearer ..."}}` passed with
+`claude --mcp-config`). Then, in Claude Code:
+
+1. *"Create a Ginkgo task with workflow `developer`: <what you want, the repository and its origin>, then start it."*
+   (`create_task`, `start_task`)
+2. *"Any open Ginkgo questions?"* — the run asks only before its plan is confirmed: clarifying questions, the design
+   choice, and the confirmation of the complete plan. Answer them, or reply "yes all" to accept every recommendation
+   (`get_task`, `answer_questions`).
+3. After the confirmation the run continues on its own. *"Show the result of my Ginkgo task"* returns the report:
+   acceptance evidence, merge danger, and the pushed branch to review and merge yourself (`get_run_result`).
+
+A worker stuck on a run can be released to the pool with `release_run`.
+
 Revoke by deleting the row or replacing `token_hash`; deleting a worker row also returns the runs it held to the pool.
 Clients send `Authorization: Bearer <token>`; workers also send `X-WORKER-VERSION`. Webhooks are sent in process after
 the response (fire-and-forget).

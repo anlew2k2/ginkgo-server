@@ -51,6 +51,21 @@ describe("rendering", () => {
     ).toBe("# Transcript\n\n## Question #1 — a.b\n\nWhich?\n\n### Answer\n\nThis\n\n## Question #2 — a.c\n\nWhy?\n\n### Answer\n\n_Not answered yet._\n");
   });
 
+  it("puts the questions of earlier runs of the task first, then this run's", () => {
+    const earlier = [
+      { run_id: "r1", status: "FAILED" as const, entries: [{ number: 1, step_id: "a.b", body: "Which?", answer: "This" }] },
+      { run_id: "r2", status: "CANCELLED" as const, entries: [] },
+    ];
+    expect(renderTranscript([], earlier)).toBe(
+      "# Transcript\n\n# Earlier run r1 (FAILED)\n\n## Question #1 — a.b\n\nWhich?\n\n### Answer\n\nThis\n\n# This run\n\n_None._\n",
+    );
+    expect(renderTranscript([{ number: 2, step_id: "a.c", body: "Why?", answer: null }], earlier)).toBe(
+      "# Transcript\n\n# Earlier run r1 (FAILED)\n\n## Question #1 — a.b\n\nWhich?\n\n### Answer\n\nThis\n\n" +
+        "# This run\n\n## Question #2 — a.c\n\nWhy?\n\n### Answer\n\n_Not answered yet._\n",
+    );
+    expect(renderTranscript([], [earlier[1]!])).toBe("# Transcript\n\n_None._\n");
+  });
+
   it("renders earlier attempts with causes and truncated details", () => {
     expect(renderAttempts([])).toBe("# Earlier attempts\n\n_None._\n");
     const text = renderAttempts([

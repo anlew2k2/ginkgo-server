@@ -1,5 +1,5 @@
 // Attempt inputs (protocol §10): which refs a claim lists, and the rendering of transcript.md and attempts.md.
-import type { AttemptStatus, FailureCause, ReleasedBy, StepStatus, StepType } from "./vocabulary.ts";
+import type { AttemptStatus, FailureCause, ReleasedBy, RunStatus, StepStatus, StepType } from "./vocabulary.ts";
 
 export interface InputRef {
   name: string;
@@ -56,12 +56,30 @@ export interface TranscriptEntry {
   answer: string | null;
 }
 
-export function renderTranscript(entries: readonly TranscriptEntry[]): string {
-  if (entries.length === 0) return "# Transcript\n\n_None._\n";
-  const parts = entries.map(
-    (entry) => `## Question #${entry.number} — ${entry.step_id}\n\n${entry.body}\n\n### Answer\n\n${entry.answer ?? "_Not answered yet._"}\n`,
-  );
-  return `# Transcript\n\n${parts.join("\n")}`;
+/** The questions of an earlier run of the same task (a restarted task, protocol §10). */
+export interface EarlierRunTranscript {
+  run_id: string;
+  status: RunStatus;
+  entries: readonly TranscriptEntry[];
+}
+
+function renderEntries(entries: readonly TranscriptEntry[]): string {
+  if (entries.length === 0) return "_None._\n";
+  return entries
+    .map((entry) => `## Question #${entry.number} — ${entry.step_id}\n\n${entry.body}\n\n### Answer\n\n${entry.answer ?? "_Not answered yet._"}\n`)
+    .join("\n");
+}
+
+/**
+ * transcript.md: the current run's questions. Earlier runs of the task that asked questions come first, oldest first,
+ * each under `# Earlier run <run_id> (<status>)`, and the current run's then go under `# This run`.
+ */
+export function renderTranscript(entries: readonly TranscriptEntry[], earlierRuns: readonly EarlierRunTranscript[] = []): string {
+  const earlier = earlierRuns.filter((run) => run.entries.length > 0);
+  if (earlier.length === 0) return `# Transcript\n\n${renderEntries(entries)}`;
+  const sections = earlier.map((run) => `# Earlier run ${run.run_id} (${run.status})\n\n${renderEntries(run.entries)}`);
+  sections.push(`# This run\n\n${renderEntries(entries)}`);
+  return `# Transcript\n\n${sections.join("\n")}`;
 }
 
 export interface EarlierAttempt {

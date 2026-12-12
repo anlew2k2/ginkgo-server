@@ -1,16 +1,20 @@
 // GET /attempts/{id}/inputs?ref= (O2, X2): only refs listed in the claim, only while the lease is held.
 import { notFound } from "../../domain/errors.ts";
-import { renderAttempts, renderTranscript } from "../../domain/inputs.ts";
-import type { AttemptRecord } from "../../domain/entities.ts";
+import { renderAttempts, renderTranscript, type EarlierRunTranscript, type TranscriptEntry } from "../../domain/inputs.ts";
+import type { AttemptRecord, QuestionRecord } from "../../domain/entities.ts";
 import { earlierAttempts, findAttempt } from "../../repositories/attempts.ts";
 import type { Db } from "../../repositories/db.ts";
 import { findStep, listStages, listSteps, stepResult } from "../../repositories/graph.ts";
-import { questionsOfRun } from "../../repositories/questions.ts";
+import { questionsOfEarlierRuns, questionsOfRun } from "../../repositories/questions.ts";
 import { findRun } from "../../repositories/runs.ts";
 import { findTask } from "../../repositories/tasks.ts";
 import type { HandlerDeps, WorkerCaller } from "../context.ts";
 import { committedError, ok, transact } from "../transaction.ts";
 import { checkLease, leaseLost, lockOwnedAttempt } from "./attemptAccess.ts";
+
+function entry(question: QuestionRecord): TranscriptEntry {
+  return { number: question.number, step_id: question.step_id, body: question.body, answer: question.answer };
+}
 
 async function render(tx: Db, run: { run_id: string; task_id: string }, attempt: AttemptRecord, ref: string): Promise<string> {
   if (ref === "task") {
@@ -19,7 +23,14 @@ async function render(tx: Db, run: { run_id: string; task_id: string }, attempt:
   }
   if (ref === "transcript") {
     const questions = await questionsOfRun(tx, run.run_id);
-    return renderTranscript(questions.map((q) => ({ number: q.number, step_id: q.step_id, body: q.body, answer: q.answer })));
+    // Earlier runs of a restarted task come first, so the agent does not ask again what the user already answered.
+    const earlierRuns = new Map<string, EarlierRunTranscript & { entries: TranscriptEntry[] }>();
+    for (const item of await questionsOfEarlierRuns(tx, run.run_id)) {
+      const known = earlierRuns.get(item.run_id);
+      if (known === undefined) earlierRuns.set(item.run_id, { run_id: item.run_id, status: item.run_status, entries: [entry(item.question)] });
+      else known.entries.push(entry(item.question));
+    }
+    return renderTranscript(questions.map(entry), [...earlierRuns.values()]);
   }
   if (ref === "attempts") {
     const earlier = await earlierAttempts(tx, run.run_id, attempt.step_id, attempt);

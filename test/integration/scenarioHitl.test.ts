@@ -86,6 +86,31 @@ describe("HITL questions, answers and notifications", () => {
     ]);
   });
 
+  it("gives a restarted task's transcript the answers of its earlier runs", async () => {
+    const a = await actors(h, "restarter");
+    const { taskId, runId } = await startTask(h, a.user.token, "quick");
+    const asking = await claimStep(h, a.worker.token, "only.synthesis");
+    await complete(h, a.worker.token, asking.attempt_id, { outcome: "NEEDS_HUMAN", result_md: "Which database?" });
+    await h.call("POST", `/tasks/${taskId}/answers`, {
+      token: a.user.token,
+      body: { answers: [{ question: 1, text: "PostgreSQL" }] },
+      headers: { "idempotency-key": "restart-1" },
+    });
+    const blocked = await claimStep(h, a.worker.token, "only.synthesis");
+    const failed = await complete(h, a.worker.token, blocked.attempt_id, { outcome: "FAILED", failure: { cause: "BLOCKED", detail: "x" }, result_md: "no" });
+    expect(failed.body.run_status).toBe("FAILED");
+
+    const restarted = await h.call("POST", `/tasks/${taskId}/start`, { token: a.user.token });
+    expect(restarted.status).toBe(201);
+    const first = await claimStep(h, a.worker.token, "only.synthesis");
+    expect(first.run.run_id).toBe(restarted.body.run_id);
+    const transcript = await h.call("GET", `/attempts/${first.attempt_id}/inputs?ref=transcript`, { token: a.worker.token });
+    expect(transcript.text).toBe(
+      `# Transcript\n\n# Earlier run ${runId} (FAILED)\n\n## Question #1 — only.synthesis\n\nWhich database?\n\n### Answer\n\nPostgreSQL\n\n` +
+        "# This run\n\n_None._\n",
+    );
+  });
+
   it("waits only on the step that asked; the run stays RUNNING while other work is ready", async () => {
     const a = await actors(h, "waiter");
     const { runId } = await startTask(h, a.user.token);

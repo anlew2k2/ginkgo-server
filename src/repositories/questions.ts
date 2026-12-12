@@ -1,5 +1,7 @@
 // HITL questions (O6): numbered per task, one per NEEDS_HUMAN attempt.
 import type { QuestionRecord } from "../domain/entities.ts";
+import { RUN_STATUSES, type RunStatus } from "../domain/vocabulary.ts";
+import { asOneOf, asString } from "../lib/decode.ts";
 import type { Db, DbRow } from "./db.ts";
 import { decodeQuestion } from "./rows.ts";
 
@@ -14,6 +16,23 @@ export async function insertQuestion(
 export async function questionsOfRun(db: Db, runId: string): Promise<QuestionRecord[]> {
   const rows = await db<DbRow[]>`select * from questions where run_id = ${runId} order by number`;
   return rows.map(decodeQuestion);
+}
+
+/**
+ * Questions of the runs of the same task that started before `runId` (a restarted task, protocol §10), with each run's
+ * status, oldest run first, then by number.
+ */
+export async function questionsOfEarlierRuns(db: Db, runId: string): Promise<Array<{ run_id: string; run_status: RunStatus; question: QuestionRecord }>> {
+  const rows = await db<DbRow[]>`select q.*, r.status as run_status from questions q
+    join runs r on r.run_id = q.run_id
+    join runs current on current.run_id = ${runId}
+    where r.task_id = current.task_id and r.run_id <> current.run_id and r.started_at <= current.started_at
+    order by r.started_at, r.run_id, q.number`;
+  return rows.map((row) => ({
+    run_id: asString(row["run_id"], "questions.run_id"),
+    run_status: asOneOf(row["run_status"], RUN_STATUSES, "runs.status"),
+    question: decodeQuestion(row),
+  }));
 }
 
 export async function openQuestionsOfRun(db: Db, runId: string): Promise<QuestionRecord[]> {

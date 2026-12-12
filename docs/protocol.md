@@ -160,7 +160,7 @@ The claim lists, in this order, with `name` = file name under `inputs/`:
 | ref | name | When |
 | --- | --- | --- |
 | `task` | `task.md` | always: task content |
-| `transcript` | `transcript.md` | always: every question of the run with its answer, oldest first |
+| `transcript` | `transcript.md` | always: every question of the run with its answer, oldest first, after those of earlier runs of the same task |
 | `stages/<id>` | `stages/<id>.md` | each closed earlier stage: its stored result |
 | `plan` | `plan.md` | non-plan steps of a stage whose plan step is `DONE`: plan's `result_md` |
 | `deps/<key>` | `deps/<key>.md` | each `depends_on` step; for synthesis, every other `DONE`/`NO_OP` step of the stage |
@@ -181,6 +181,23 @@ A step's result is the `result_md` of its last `DONE` or `NO_OP` attempt. `GET /
 
 <text, or "_Not answered yet._">
 ```
+
+When the task was started again after a `FAILED` or `CANCELLED` run, the questions of its earlier runs come first, so the agent does not ask again what the user already answered. Only earlier runs (started before this one) that asked questions are listed, oldest run first, each run's questions by number, with the same blocks:
+
+```
+# Transcript
+
+# Earlier run <run_id> (<status>)
+
+## Question #<n> — <step_id>
+...
+
+# This run
+
+<this run's blocks, or "_None._">
+```
+
+Without such earlier runs the file is exactly the single-run form above.
 
 `attempts.md`:
 

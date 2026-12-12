@@ -1,11 +1,9 @@
 // Response bodies of the contract (docs/openapi.yaml components.schemas), built from records.
-import type { AttemptRecord, QuestionRecord, RunRecord, RunWorkspaceRecord, SettingsRecord, StageRecord, StepRecord } from "../domain/entities.ts";
+import type { AttemptRecord, QuestionRecord, RunRecord, SettingsRecord, StageRecord, StepRecord } from "../domain/entities.ts";
 import type { LimitsInput, UsageInput } from "../domain/requests.ts";
 import type {
-  AttemptKind,
   AttemptStatus,
   FailureCause,
-  MergeStateName,
   Priority,
   ReasonCode,
   RunReason,
@@ -38,12 +36,9 @@ export interface TaskBody {
   updated_at: string;
 }
 
-export interface RunWorkspaceView {
-  repository: string;
-  base_branch: string;
-  base_commit: string;
-  integration_branch: string;
-  integration_head: string;
+/** The worker holding the run (NG1), by name; null while no worker holds it. */
+export interface RunWorkerView {
+  name: string;
 }
 
 export interface RunBody {
@@ -55,7 +50,7 @@ export interface RunBody {
   workflow_version: string;
   workflow_hash: string;
   limits: LimitsInput;
-  workspaces: RunWorkspaceView[];
+  worker: RunWorkerView | null;
   started_at: string;
   finished_at: string | null;
 }
@@ -66,12 +61,8 @@ export interface StepBody {
   source: StepSource;
   status: StepStatus;
   depends_on: string[];
-  writes_code: boolean;
-  repository: string | null;
   actions: string[];
-  merge_state: MergeStateName;
   failed_attempts: number;
-  head_commit: string | null;
 }
 
 export interface StageBody {
@@ -83,8 +74,7 @@ export interface StageBody {
 
 export interface AttemptBody {
   attempt_id: string;
-  kind: AttemptKind;
-  step_id: string | null;
+  step_id: string;
   worker_name: string;
   worker_version: string;
   workflow_version: string | null;
@@ -110,11 +100,10 @@ export function questionView(question: QuestionRecord): QuestionView {
   return { number: question.number, step_id: question.step_id, body: question.body, opened_at: question.opened_at.toISOString() };
 }
 
-/** Task reason (protocol §3): the run reason, else WAITING_FOR_ANSWER, else NO_ELIGIBLE_WORKER. */
+/** Task reason (protocol §3): the run reason, else WAITING_FOR_ANSWER. */
 export function taskReason(view: TaskView): ReasonCode | null {
   if (view.run_reason !== null) return view.run_reason;
   if (view.run_status === "WAITING_FOR_HITL") return "WAITING_FOR_ANSWER";
-  if (view.no_eligible_worker) return "NO_ELIGIBLE_WORKER";
   return null;
 }
 
@@ -133,18 +122,8 @@ export function taskBody(view: TaskView, openQuestions: readonly QuestionRecord[
   };
 }
 
-/** The contract's `RunWorkspace`; callers pass the rows in `position` order. */
-export function workspaceView(workspace: RunWorkspaceRecord): RunWorkspaceView {
-  return {
-    repository: workspace.repository,
-    base_branch: workspace.base_branch,
-    base_commit: workspace.base_commit,
-    integration_branch: workspace.integration_branch,
-    integration_head: workspace.integration_head,
-  };
-}
-
-export function runBody(run: RunRecord, workspaces: readonly RunWorkspaceRecord[]): RunBody {
+/** `workerName` is the name of `run.worker_id`; null when the run has no worker (or the worker row is gone). */
+export function runBody(run: RunRecord, workerName: string | null): RunBody {
   return {
     run_id: run.run_id,
     task_id: run.task_id,
@@ -154,7 +133,7 @@ export function runBody(run: RunRecord, workspaces: readonly RunWorkspaceRecord[
     workflow_version: run.workflow_version,
     workflow_hash: run.workflow_hash,
     limits: { ...run.limits },
-    workspaces: workspaces.map(workspaceView),
+    worker: run.worker_id === null || workerName === null ? null : { name: workerName },
     started_at: run.started_at.toISOString(),
     finished_at: run.finished_at?.toISOString() ?? null,
   };
@@ -167,19 +146,14 @@ export function stepBody(step: StepRecord): StepBody {
     source: step.source,
     status: step.status,
     depends_on: [...step.depends_on],
-    writes_code: step.writes_code,
-    repository: step.repository,
     actions: [...step.actions],
-    merge_state: step.merge_state,
     failed_attempts: step.failed_attempts,
-    head_commit: step.head_commit,
   };
 }
 
 export function attemptBody(attempt: AttemptRecord): AttemptBody {
   return {
     attempt_id: attempt.attempt_id,
-    kind: attempt.kind,
     step_id: attempt.step_id,
     worker_name: attempt.worker_name,
     worker_version: attempt.worker_version,
@@ -194,14 +168,14 @@ export function attemptBody(attempt: AttemptRecord): AttemptBody {
 
 export function runDetailBody(
   run: RunRecord,
-  workspaces: readonly RunWorkspaceRecord[],
+  workerName: string | null,
   stages: readonly StageRecord[],
   steps: readonly StepRecord[],
   attempts: readonly AttemptRecord[],
   openQuestions: readonly QuestionRecord[],
 ): RunDetailBody {
   return {
-    ...runBody(run, workspaces),
+    ...runBody(run, workerName),
     stages: stages.map((stage) => ({
       stage_id: stage.stage_id,
       index: stage.stage_index,

@@ -22,9 +22,15 @@ async function render(tx: Db, run: { run_id: string; task_id: string }, attempt:
     return renderTranscript(questions.map((q) => ({ number: q.number, step_id: q.step_id, body: q.body, answer: q.answer })));
   }
   if (ref === "attempts") {
-    if (attempt.step_id === null) return renderAttempts([]);
     const earlier = await earlierAttempts(tx, run.run_id, attempt.step_id, attempt);
-    return renderAttempts(earlier.map((a) => ({ status: a.status, cause: a.failure_cause, detail: a.failure_detail })));
+    return renderAttempts(
+      earlier.map((a) => ({
+        status: a.status,
+        cause: a.failure_cause,
+        detail: a.failure_detail,
+        release: a.released_by === null ? null : { by: a.released_by, reason: a.release_reason },
+      })),
+    );
   }
   if (ref.startsWith("stages/")) {
     const stageId = ref.slice("stages/".length);
@@ -32,7 +38,7 @@ async function render(tx: Db, run: { run_id: string; task_id: string }, attempt:
     return stage?.result_md ?? "";
   }
   if (ref.startsWith("deps/")) return (await stepResult(tx, run.run_id, ref.slice("deps/".length))) ?? "";
-  if (ref === "plan" && attempt.step_id !== null) {
+  if (ref === "plan") {
     const step = await findStep(tx, run.run_id, attempt.step_id);
     const plan = (await listSteps(tx, run.run_id)).find((other) => other.stage_index === step?.stage_index && other.type === "plan");
     return plan === undefined ? "" : ((await stepResult(tx, run.run_id, plan.step_id)) ?? "");

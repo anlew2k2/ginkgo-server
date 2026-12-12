@@ -1,24 +1,11 @@
 // Row decoders: every repository result passes through one of these before leaving src/repositories/.
-import type {
-  AttemptRecord,
-  IntentRecord,
-  PendingMergeRecord,
-  QuestionRecord,
-  RunRecord,
-  RunWorkspaceRecord,
-  SettingsRecord,
-  StageRecord,
-  StepRecord,
-  TaskRecord,
-  WorkspaceRecord,
-} from "../domain/entities.ts";
+import type { AttemptRecord, QuestionRecord, RunRecord, SettingsRecord, StageRecord, StepRecord, TaskRecord } from "../domain/entities.ts";
 import type { UsageInput } from "../domain/requests.ts";
 import {
-  ATTEMPT_KINDS,
   ATTEMPT_STATUSES,
   FAILURE_CAUSES,
-  MERGE_STATES,
   PRIORITIES,
+  RELEASERS,
   RUN_REASONS,
   RUN_STATUSES,
   STAGE_STATUSES,
@@ -26,20 +13,7 @@ import {
   STEP_STATUSES,
   STEP_TYPES,
 } from "../domain/vocabulary.ts";
-import {
-  asArray,
-  asBoolean,
-  asDate,
-  asInteger,
-  asNullableDate,
-  asNullableOneOf,
-  asNullableString,
-  asOneOf,
-  asRecord,
-  asString,
-  asStringArray,
-  type UnknownRecord,
-} from "../lib/decode.ts";
+import { asBoolean, asDate, asInteger, asNullableDate, asNullableOneOf, asNullableString, asOneOf, asRecord, asString, asStringArray } from "../lib/decode.ts";
 import type { DbRow } from "./db.ts";
 
 export function decodeSettings(row: DbRow): SettingsRecord {
@@ -65,47 +39,6 @@ export function decodeTask(row: DbRow): TaskRecord {
   };
 }
 
-function decodeWorkspaceFields(value: UnknownRecord, path: string): WorkspaceRecord {
-  return {
-    repository: asString(value["repository"], `${path}.repository`),
-    base_branch: asString(value["base_branch"], `${path}.base_branch`),
-    base_commit: asString(value["base_commit"], `${path}.base_commit`),
-    integration_branch: asString(value["integration_branch"], `${path}.integration_branch`),
-  };
-}
-
-function decodeIntent(value: unknown): IntentRecord | null {
-  if (value === null || value === undefined) return null;
-  const record = asRecord(value, "runs.intent");
-  return {
-    step_id: asString(record["step_id"], "runs.intent.step_id"),
-    recorded_at: asString(record["recorded_at"], "runs.intent.recorded_at"),
-    workspaces: asArray(record["workspaces"], "runs.intent.workspaces").map((item, index) =>
-      decodeWorkspaceFields(asRecord(item, `runs.intent.workspaces[${index}]`), `runs.intent.workspaces[${index}]`),
-    ),
-  };
-}
-
-function decodePendingMerge(value: unknown): PendingMergeRecord | null {
-  if (value === null || value === undefined) return null;
-  const record = asRecord(value, "run_workspaces.pending_merge");
-  return {
-    step_id: asString(record["step_id"], "run_workspaces.pending_merge.step_id"),
-    head: asString(record["head"], "run_workspaces.pending_merge.head"),
-    base: asString(record["base"], "run_workspaces.pending_merge.base"),
-  };
-}
-
-export function decodeRunWorkspace(row: DbRow): RunWorkspaceRecord {
-  return {
-    ...decodeWorkspaceFields(row, "run_workspaces"),
-    position: asInteger(row["position"], "run_workspaces.position"),
-    integration_head: asString(row["integration_head"], "run_workspaces.integration_head"),
-    pending_merge: decodePendingMerge(row["pending_merge"]),
-    delivered_commit: asNullableString(row["delivered_commit"], "run_workspaces.delivered_commit"),
-  };
-}
-
 export function decodeRun(row: DbRow): RunRecord {
   return {
     run_id: asString(row["run_id"], "runs.run_id"),
@@ -123,8 +56,8 @@ export function decodeRun(row: DbRow): RunRecord {
       step_timeout_minutes: asInteger(row["step_timeout_minutes"], "runs.step_timeout_minutes"),
     },
     replans_used: asInteger(row["replans_used"], "runs.replans_used"),
-    merge_failures: asInteger(row["merge_failures"], "runs.merge_failures"),
-    intent: decodeIntent(row["intent"]),
+    worker_id: asNullableString(row["worker_id"], "runs.worker_id"),
+    hold_expires_at: asNullableDate(row["hold_expires_at"], "runs.hold_expires_at"),
     started_at: asDate(row["started_at"], "runs.started_at"),
     finished_at: asNullableDate(row["finished_at"], "runs.finished_at"),
   };
@@ -151,18 +84,10 @@ export function decodeStep(row: DbRow): StepRecord {
     source: asOneOf(row["source"], STEP_SOURCES, "steps.source"),
     instruction_step_id: asNullableString(row["instruction_step_id"], "steps.instruction_step_id"),
     depends_on: asStringArray(row["depends_on"], "steps.depends_on"),
-    writes_code: asBoolean(row["writes_code"], "steps.writes_code"),
-    repository: asNullableString(row["repository"], "steps.repository"),
     actions: asStringArray(row["actions"], "steps.actions"),
     content: asNullableString(row["content"], "steps.content"),
     status: asOneOf(row["status"], STEP_STATUSES, "steps.status"),
     failed_attempts: asInteger(row["failed_attempts"], "steps.failed_attempts"),
-    start_commit: asNullableString(row["start_commit"], "steps.start_commit"),
-    head_commit: asNullableString(row["head_commit"], "steps.head_commit"),
-    branch: asNullableString(row["branch"], "steps.branch"),
-    merge_state: asOneOf(row["merge_state"], MERGE_STATES, "steps.merge_state"),
-    merge_queued_at: asNullableDate(row["merge_queued_at"], "steps.merge_queued_at"),
-    resolves_step_id: asNullableString(row["resolves_step_id"], "steps.resolves_step_id"),
   };
 }
 
@@ -182,8 +107,7 @@ export function decodeAttempt(row: DbRow): AttemptRecord {
   return {
     attempt_id: asString(row["attempt_id"], "attempts.attempt_id"),
     run_id: asString(row["run_id"], "attempts.run_id"),
-    kind: asOneOf(row["kind"], ATTEMPT_KINDS, "attempts.kind"),
-    step_id: asNullableString(row["step_id"], "attempts.step_id"),
+    step_id: asString(row["step_id"], "attempts.step_id"),
     worker_id: asNullableString(row["worker_id"], "attempts.worker_id"),
     worker_name: asString(row["worker_name"], "attempts.worker_name"),
     worker_version: asString(row["worker_version"], "attempts.worker_version"),
@@ -194,6 +118,8 @@ export function decodeAttempt(row: DbRow): AttemptRecord {
     input_refs: asStringArray(row["input_refs"], "attempts.input_refs"),
     failure_cause: asNullableOneOf(row["failure_cause"], FAILURE_CAUSES, "attempts.failure_cause"),
     failure_detail: asNullableString(row["failure_detail"], "attempts.failure_detail"),
+    released_by: asNullableOneOf(row["released_by"], RELEASERS, "attempts.released_by"),
+    release_reason: asNullableString(row["release_reason"], "attempts.release_reason"),
     usage: decodeUsage(row["usage"]),
     result_md: asNullableString(row["result_md"], "attempts.result_md"),
     request_hash: asNullableString(row["request_hash"], "attempts.request_hash"),

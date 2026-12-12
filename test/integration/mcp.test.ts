@@ -58,6 +58,7 @@ describe("MCP over /mcp", () => {
       "list_runs",
       "list_tasks",
       "list_workflows",
+      "release_run",
       "start_task",
       "update_settings",
       "update_task",
@@ -90,6 +91,11 @@ describe("MCP over /mcp", () => {
 
     const started = await rpc(h, token, "tools/call", { name: "start_task", arguments: { task_id: task.task_id } });
     expect(started.message.result.structuredContent.status).toBe("RUNNING");
+    const released = await rpc(h, token, "tools/call", {
+      name: "release_run",
+      arguments: { run_id: started.message.result.structuredContent.run_id, reason: "from MCP" },
+    });
+    expect(released.message.result.structuredContent).toMatchObject({ status: "RUNNING", worker: null });
     const notFound = await rpc(h, token, "tools/call", { name: "get_run", arguments: { run_id: "00000000-0000-4000-8000-000000000000" } });
     expect(JSON.parse(notFound.message.result.content[0].text).error.code).toBe("NOT_FOUND");
   });

@@ -1,5 +1,5 @@
 // Attempt inputs (protocol §10): which refs a claim lists, and the rendering of transcript.md and attempts.md.
-import type { AttemptStatus, FailureCause, StepStatus, StepType } from "./vocabulary.ts";
+import type { AttemptStatus, FailureCause, ReleasedBy, StepStatus, StepType } from "./vocabulary.ts";
 
 export interface InputRef {
   name: string;
@@ -13,7 +13,6 @@ export interface InputStep {
   type: StepType;
   status: StepStatus;
   depends_on: readonly string[];
-  resolves_step_id: string | null;
 }
 
 export interface InputContext {
@@ -36,11 +35,10 @@ function dependencyKeys(context: InputContext): string[] {
       .toSorted((a, b) => a.ordinal - b.ordinal)
       .map((other) => other.step_id);
   }
-  if (step.type === "resolve") return step.resolves_step_id === null ? [] : [step.resolves_step_id];
   return [...step.depends_on];
 }
 
-/** Inputs of a STEP claim in protocol order: task, transcript, stages, plan, deps, attempts. */
+/** Inputs of a claim in protocol order: task, transcript, stages, plan, deps, attempts. */
 export function inputRefsFor(context: InputContext): InputRef[] {
   const refs: InputRef[] = [input("task"), input("transcript")];
   for (const stageId of context.closedEarlierStages) refs.push(input(`stages/${stageId}`));
@@ -70,6 +68,8 @@ export interface EarlierAttempt {
   status: AttemptStatus;
   cause: FailureCause | null;
   detail: string | null;
+  /** Set on an attempt a release cancelled (NG4): who released the run and why. */
+  release: { by: ReleasedBy; reason: string | null } | null;
 }
 
 export const ATTEMPT_DETAIL_LIMIT = 2000;
@@ -77,8 +77,10 @@ export const ATTEMPT_DETAIL_LIMIT = 2000;
 export function renderAttempts(attempts: readonly EarlierAttempt[]): string {
   if (attempts.length === 0) return "# Earlier attempts\n\n_None._\n";
   const lines = attempts.map((attempt, index) => {
-    const cause = attempt.cause === null ? "" : ` (${attempt.cause})`;
-    const detail = attempt.detail === null || attempt.detail.length === 0 ? "-" : attempt.detail.slice(0, ATTEMPT_DETAIL_LIMIT);
+    const note = attempt.release === null ? attempt.cause : `released by ${attempt.release.by}`;
+    const cause = note === null ? "" : ` (${note})`;
+    const text = attempt.release === null ? attempt.detail : attempt.release.reason;
+    const detail = text === null || text.length === 0 ? "-" : text.slice(0, ATTEMPT_DETAIL_LIMIT);
     return `- Attempt ${index + 1} — ${attempt.status}${cause}: ${detail}`;
   });
   return `# Earlier attempts\n\n${lines.join("\n")}\n`;

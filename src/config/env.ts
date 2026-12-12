@@ -2,8 +2,10 @@
 
 export interface ServerConfig {
   databaseUrl: string;
-  /** Published workflow site, without trailing slash. */
+  /** Published workflow site the server fetches from, without trailing slash. */
   workflowsUrl: string;
+  /** The same site as workers reach it (GET /meta `workflows_url`), without trailing slash; defaults to `workflowsUrl`. */
+  workflowsPublicUrl: string;
   serverCommit: string;
   /** Allowed browser origins for /mcp; empty means none. */
   mcpAllowedOrigins: readonly string[];
@@ -34,10 +36,13 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): S
   const databaseUrl = required(env, "DATABASE_URL");
   if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new ConfigError("DATABASE_URL must be a postgres:// URL");
   const workflowsUrl = httpUrl("GINKGO_WORKFLOWS_URL", required(env, "GINKGO_WORKFLOWS_URL"));
-  const commit = env["GINKGO_SERVER_COMMIT"]?.trim() || env["VERCEL_GIT_COMMIT_SHA"]?.trim() || "dev";
+  // Optional: in docker compose the server reaches the site by service name, workers by a published port.
+  const publicUrl = env["GINKGO_WORKFLOWS_PUBLIC_URL"]?.trim() ?? "";
+  const workflowsPublicUrl = publicUrl.length === 0 ? workflowsUrl : httpUrl("GINKGO_WORKFLOWS_PUBLIC_URL", publicUrl);
+  const commit = env["GINKGO_SERVER_COMMIT"]?.trim() || "dev";
   const origins = (env["GINKGO_MCP_ALLOWED_ORIGINS"] ?? "")
     .split(",")
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
-  return { databaseUrl, workflowsUrl, serverCommit: commit, mcpAllowedOrigins: origins };
+  return { databaseUrl, workflowsUrl, workflowsPublicUrl, serverCommit: commit, mcpAllowedOrigins: origins };
 }

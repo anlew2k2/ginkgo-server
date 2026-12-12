@@ -30,3 +30,12 @@ export async function findWorkerByTokenHash(db: Db, tokenHash: string): Promise<
 export async function touchWorker(db: Db, workerId: string): Promise<void> {
   await db`update workers set last_seen_at = clock_timestamp() where worker_id = ${workerId}`;
 }
+
+/** Names of the given workers, keyed by id (run views, NG1). Unknown ids are absent. */
+export async function workerNames(db: Db, workerIds: readonly string[]): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  if (workerIds.length === 0) return names;
+  const rows = await db<DbRow[]>`select worker_id, name from workers where worker_id = any(${[...workerIds]}::uuid[])`;
+  for (const row of rows) names.set(asString(row["worker_id"], "workers.worker_id"), asString(row["name"], "workers.name"));
+  return names;
+}

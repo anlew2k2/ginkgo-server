@@ -15,7 +15,7 @@ describe("fixture workflow site", () => {
       const [slug = "", version = ""] = key.split("/");
       expect(fixtureHash(slug, version)).toBe(hash);
     }
-    expect(locks.size).toBe(4);
+    expect(locks.size).toBe(3);
   });
 });
 

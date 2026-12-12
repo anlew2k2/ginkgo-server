@@ -22,11 +22,11 @@
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm check:size && pnpm check:imports && pnpm check:schemas && pnpm test:unit",
     "format": "prettier --write \"**/*.ts\"",
-    "format:check": "prettier --check \"**/*.ts\""
+    "format:check": "prettier --check \"**/*.ts\"",
+    "start": "node src/dev.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
-    "@vercel/functions": "3.13.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "postgres": "4.3.0",

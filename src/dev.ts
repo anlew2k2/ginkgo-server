@@ -1,4 +1,5 @@
-// Local development server: the same fetch handler as Vercel, served by node:http on PORT (default 3000).
+// The server process (`pnpm dev`, `pnpm start`, the docker image): the app's fetch handler served by node:http on
+// PORT (default 3000).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config/env.ts";

@@ -66,7 +66,7 @@ describe("decodeWorkflowIndex", () => {
         instruction: "stages/implement.md",
         steps: [
           { id: "plan", type: "plan", instruction: "steps/plan.md" },
-          { id: "lint", type: "task", depends_on: ["plan"], writes_code: true, instruction: "steps/lint.md", actions: ["run-lint"] },
+          { id: "lint", type: "task", depends_on: ["plan"], instruction: "steps/lint.md", actions: ["run-lint"] },
           { id: "synthesis", type: "synthesis", instruction: "steps/synthesis.md", actions: ["review-diff"] },
         ],
       },
@@ -75,7 +75,7 @@ describe("decodeWorkflowIndex", () => {
 
   it("decodes a valid index and derives the file set", () => {
     const index = decodeWorkflowIndex(valid);
-    expect(index.stages[0]?.steps[1]).toMatchObject({ depends_on: ["plan"], writes_code: true });
+    expect(index.stages[0]?.steps[1]).toEqual({ id: "lint", type: "task", depends_on: ["plan"], instruction: "steps/lint.md", actions: ["run-lint"] });
     expect(actionCatalogue(index)).toEqual(["ask-human", "review-diff", "run-lint"]);
     expect(versionFilePaths(index).toSorted()).toEqual([
       "README.md",
@@ -92,6 +92,9 @@ describe("decodeWorkflowIndex", () => {
 
   it("rejects unknown keys, unsafe paths and stages without one synthesis", () => {
     expect(() => decodeWorkflowIndex({ ...valid, extra: 1 })).toThrow(/unknown key/);
+    const writesCode = structuredClone(valid);
+    Object.assign(writesCode.stages[0]!.steps[1]!, { writes_code: true });
+    expect(() => decodeWorkflowIndex(writesCode)).toThrow(/unknown key "writes_code"/);
     const unsafe = structuredClone(valid);
     unsafe.stages[0]!.instruction = "../x.md";
     expect(() => decodeWorkflowIndex(unsafe)).toThrow(/unsafe path/);

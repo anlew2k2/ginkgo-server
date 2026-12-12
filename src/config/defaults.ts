@@ -4,16 +4,16 @@ import type { LimitsInput } from "../domain/requests.ts";
 export const DEFAULT_LIMITS: Readonly<LimitsInput> = {
   step_attempts: 2,
   max_plan_steps: 50,
-  max_replans: 5,
+  max_replans: 20,
   step_timeout_minutes: 90,
 };
 
 /** Lease length at claim and heartbeat (W8). */
 export const LEASE_SECONDS = 300;
-/** Consecutive MERGE failures that fail the run (G6). */
-export const MERGE_FAILURE_LIMIT = 3;
-/** Steps listed in `merge.pending` of a claim (G3). */
-export const MERGE_PENDING_LIMIT = 20;
+/** Length of a worker's hold on a run, renewed by its claim, heartbeat and complete on that run (NG9). */
+export const HOLD_SECONDS = 3600;
+/** RUNNING attempts one worker may have at once, each in another run (NG8). */
+export const MAX_RUNNING_ATTEMPTS_PER_WORKER = 2;
 /** Lapsed attempts expired per claim or read (protocol §5). */
 export const EXPIRY_BATCH = 20;
 /** Registry cache TTL (WF16). */

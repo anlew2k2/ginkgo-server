@@ -86,8 +86,8 @@ describe("HITL questions, answers and notifications", () => {
     ]);
   });
 
-  it("waits only on the branch that asked; the run stays RUNNING while other work is ready", async () => {
-    const a = await actors(h, "branches");
+  it("waits only on the step that asked; the run stays RUNNING while other work is ready", async () => {
+    const a = await actors(h, "waiter");
     const { runId } = await startTask(h, a.user.token);
     const plan = await claimStep(h, a.worker.token, "intake.plan");
     await done(h, a.worker.token, plan.attempt_id, { nodes: [{ id: "x", content: "x" }] });
@@ -117,7 +117,7 @@ describe("HITL questions, answers and notifications", () => {
     await done(h, a.worker.token, fix.attempt_id);
     const replanned = await claimStep(h, a.worker.token, "intake.synthesis-1");
     expect(replanned.step).toMatchObject({ source: "REPLAN", instruction_step_id: "synthesis", type: "synthesis", actions: ["review"] });
-    expect(replanned.limits.replans_left).toBe(4);
+    expect(replanned.limits.replans_left).toBe(19);
     expect(replanned.inputs.map((input: { ref: string }) => input.ref)).toContain("deps/intake.synthesis");
     const reserved = await complete(h, a.worker.token, replanned.attempt_id, { outcome: "DONE", nodes: [{ id: "synthesis-9", content: "x" }] });
     expect(reserved.status).toBe(400);

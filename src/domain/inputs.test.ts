@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { inputRefsFor, renderAttempts, renderTranscript, type InputStep } from "./inputs.ts";
 
 function step(id: string, partial: Partial<InputStep> = {}): InputStep {
-  return { step_id: id, stage_index: 1, ordinal: 0, type: "task", status: "PENDING", depends_on: [], resolves_step_id: null, ...partial };
+  return { step_id: id, stage_index: 1, ordinal: 0, type: "task", status: "PENDING", depends_on: [], ...partial };
 }
 
 describe("inputRefsFor", () => {
@@ -23,7 +23,7 @@ describe("inputRefsFor", () => {
     ]);
   });
 
-  it("gives a synthesis every other finished step and a resolve its conflicted step", () => {
+  it("gives a synthesis every other finished step", () => {
     expect(inputRefsFor({ step: synthesis, stageSteps: [plan, a, c, synthesis], closedEarlierStages: [] }).map((r) => r.ref)).toEqual([
       "task",
       "transcript",
@@ -33,8 +33,6 @@ describe("inputRefsFor", () => {
       "deps/b.c",
       "attempts",
     ]);
-    const resolve = step("b.a.resolve-1", { type: "resolve", resolves_step_id: "b.a", ordinal: 5 });
-    expect(inputRefsFor({ step: resolve, stageSteps: [plan, a, resolve], closedEarlierStages: [] }).map((r) => r.ref)).toContain("deps/b.a");
   });
 
   it("omits plan for the plan step itself and when the plan is not DONE", () => {
@@ -56,9 +54,14 @@ describe("rendering", () => {
   it("renders earlier attempts with causes and truncated details", () => {
     expect(renderAttempts([])).toBe("# Earlier attempts\n\n_None._\n");
     const text = renderAttempts([
-      { status: "FAILED", cause: "TIMEOUT", detail: "x".repeat(2500) },
-      { status: "LEASE_LOST", cause: null, detail: null },
+      { status: "FAILED", cause: "TIMEOUT", detail: "x".repeat(2500), release: null },
+      { status: "LEASE_LOST", cause: null, detail: null, release: null },
+      { status: "CANCELLED", cause: null, detail: null, release: { by: "worker", reason: "no usable provider" } },
+      { status: "CANCELLED", cause: null, detail: null, release: { by: "user", reason: null } },
     ]);
-    expect(text).toBe(`# Earlier attempts\n\n- Attempt 1 — FAILED (TIMEOUT): ${"x".repeat(2000)}\n- Attempt 2 — LEASE_LOST: -\n`);
+    expect(text).toBe(
+      `# Earlier attempts\n\n- Attempt 1 — FAILED (TIMEOUT): ${"x".repeat(2000)}\n- Attempt 2 — LEASE_LOST: -\n` +
+        "- Attempt 3 — CANCELLED (released by worker): no usable provider\n- Attempt 4 — CANCELLED (released by user): -\n",
+    );
   });
 });

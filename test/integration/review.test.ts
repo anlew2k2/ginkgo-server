@@ -98,7 +98,7 @@ describe("review regressions", () => {
     expect(again.status).toBe(409);
   });
 
-  it("refuses workflows with reserved declared step ids or declared cycles with 503", async () => {
+  it("refuses workflows with reserved declared step ids, declared cycles or writes_code with 503", async () => {
     // A fresh database: the version must not be cached yet.
     const fresh = await createHarness();
     const a = await actors(fresh, "reserved");
@@ -112,6 +112,8 @@ describe("review regressions", () => {
           "      - id: q\n        type: task\n        depends_on: [p]\n        instruction: steps/only-synthesis.md\n",
         503,
       ],
+      // API 3.0 (NG6): `writes_code` is no longer a key of index.yaml.
+      ["      - id: edit\n        type: task\n        writes_code: true\n        instruction: steps/only-synthesis.md\n", 503],
       // Control: a valid extra step with the same recomputed lock loads, so the 503s above come from the rules.
       ["      - id: extra\n        type: task\n        instruction: steps/only-synthesis.md\n", 201],
     ];
@@ -142,7 +144,7 @@ function decodeWorkflowIndexLoose(parsed: unknown): ReturnType<typeof decodeWork
     stages: root.stages.map((stage) => ({
       id: stage.id,
       instruction: stage.instruction,
-      steps: stage.steps.map((step) => ({ id: step.id, type: "task", instruction: step.instruction, depends_on: [], writes_code: false, actions: [] })),
+      steps: stage.steps.map((step) => ({ id: step.id, type: "task", instruction: step.instruction, depends_on: [], actions: [] })),
     })),
   };
 }

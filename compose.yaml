@@ -1,0 +1,58 @@
+# Ginkgo server stack: PostgreSQL, a one-shot migration, the server and (profile `local`) a static site serving the
+# sibling ginkgo-workflows checkout. Settings come from .env (see .env.example).
+#   docker compose --profile local up -d --build    # local: workflows served from ../ginkgo-workflows
+#   docker compose up -d --build                    # server only: GINKGO_WORKFLOWS_URL points at GitHub Pages
+name: ginkgo
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ginkgo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ginkgo}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: .
+    command: ["node", "scripts/migrate.ts"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-ginkgo}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ginkgo}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  server:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-ginkgo}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ginkgo}
+      GINKGO_WORKFLOWS_URL: ${GINKGO_WORKFLOWS_URL:?set GINKGO_WORKFLOWS_URL in .env}
+      GINKGO_WORKFLOWS_PUBLIC_URL: ${GINKGO_WORKFLOWS_PUBLIC_URL:-}
+      GINKGO_SERVER_COMMIT: ${GINKGO_SERVER_COMMIT:-dev}
+      GINKGO_MCP_ALLOWED_ORIGINS: ${GINKGO_MCP_ALLOWED_ORIGINS:-}
+    ports:
+      - "${SERVER_PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  workflows:
+    profiles: [local]
+    image: nginx:1.31.11-alpine
+    restart: unless-stopped
+    volumes:
+      - ${WORKFLOWS_DIR:-../ginkgo-workflows}:/usr/share/nginx/html:ro
+    ports:
+      - "${WORKFLOWS_PORT:-4300}:80"
+
+volumes:
+  pgdata:

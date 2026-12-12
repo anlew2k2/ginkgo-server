@@ -1,15 +1,14 @@
-// Attempts (STEP and MERGE) with their lease. Lease comparisons use database time.
+// Attempts of steps with their lease. Lease comparisons use database time. A run has at most one RUNNING attempt (NG3).
 import type { AttemptRecord } from "../domain/entities.ts";
 import type { UsageInput } from "../domain/requests.ts";
-import type { AttemptKind, AttemptStatus, FailureCause } from "../domain/vocabulary.ts";
+import type { AttemptStatus, FailureCause, ReleasedBy } from "../domain/vocabulary.ts";
 import { asString } from "../lib/decode.ts";
 import { jsonParam, type Db, type DbRow } from "./db.ts";
 import { decodeAttempt } from "./rows.ts";
 
 export interface NewAttempt {
   runId: string;
-  kind: AttemptKind;
-  stepId: string | null;
+  stepId: string;
   workerId: string;
   workerName: string;
   workerVersion: string;
@@ -18,9 +17,9 @@ export interface NewAttempt {
 }
 
 export async function insertAttempt(db: Db, attempt: NewAttempt): Promise<AttemptRecord> {
-  const rows = await db<DbRow[]>`insert into attempts (run_id, kind, step_id, worker_id, worker_name, worker_version, status,
+  const rows = await db<DbRow[]>`insert into attempts (run_id, step_id, worker_id, worker_name, worker_version, status,
       lease_expires_at, input_refs)
-    values (${attempt.runId}, ${attempt.kind}, ${attempt.stepId}, ${attempt.workerId}, ${attempt.workerName},
+    values (${attempt.runId}, ${attempt.stepId}, ${attempt.workerId}, ${attempt.workerName},
       ${attempt.workerVersion}, 'RUNNING', clock_timestamp() + ${attempt.leaseSeconds} * interval '1 second',
       ${attempt.inputRefs}::text[])
     returning *, false as lease_passed`;
@@ -74,9 +73,12 @@ export async function countRunningAttempts(db: Db, runId: string): Promise<numbe
   return typeof value === "number" ? value : 0;
 }
 
-export async function hasRunningMerge(db: Db, runId: string): Promise<boolean> {
-  const rows = await db<DbRow[]>`select 1 from attempts where run_id = ${runId} and kind = 'MERGE' and status = 'RUNNING'`;
-  return rows.length > 0;
+/** The run's RUNNING attempt, locked (NG3: there is at most one); null when none runs. */
+export async function lockRunningAttemptOfRun(db: Db, runId: string): Promise<AttemptRecord | null> {
+  const rows = await db<DbRow[]>`select a.*, a.lease_expires_at <= clock_timestamp() as lease_passed from attempts a
+    where a.run_id = ${runId} and a.status = 'RUNNING' for update`;
+  const row = rows[0];
+  return row === undefined ? null : decodeAttempt(row);
 }
 
 export interface AttemptClose {
@@ -93,6 +95,18 @@ export async function closeAttempt(db: Db, attemptId: string, close: AttemptClos
       failure_cause = ${close.failure?.cause ?? null}, failure_detail = ${close.failure?.detail ?? null},
       usage = ${close.usage === null ? null : jsonParam(db, close.usage)}::jsonb, result_md = ${close.resultMd}
     where attempt_id = ${attemptId}`;
+}
+
+/** NG4: records who released the run on its cancelled attempt, and why. */
+export async function markReleased(db: Db, attemptId: string, by: ReleasedBy, reason: string | null): Promise<void> {
+  await db`update attempts set released_by = ${by}, release_reason = ${reason} where attempt_id = ${attemptId}`;
+}
+
+/** RUNNING attempts of a worker across all runs (NG8). */
+export async function countRunningAttemptsOfWorker(db: Db, workerId: string): Promise<number> {
+  const rows = await db<DbRow[]>`select count(*)::int as count from attempts where worker_id = ${workerId} and status = 'RUNNING'`;
+  const value = rows[0]?.["count"];
+  return typeof value === "number" ? value : 0;
 }
 
 export async function storeCompletionResponse(db: Db, attemptId: string, requestHash: string, response: unknown): Promise<void> {

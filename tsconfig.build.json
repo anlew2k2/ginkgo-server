@@ -7,6 +7,6 @@
     "declaration": false,
     "sourceMap": true
   },
-  "include": ["src", "api"],
+  "include": ["src"],
   "exclude": ["src/**/*.test.ts"]
 }

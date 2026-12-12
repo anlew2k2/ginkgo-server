@@ -4,10 +4,10 @@ import { invalidRequest } from "../../domain/errors.ts";
 import { asRecord, asString, type UnknownRecord } from "../../lib/decode.ts";
 import { answerQuestions } from "../../handlers/answers.ts";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { cancelTask, getRun, getRunResult, listRuns, startTask } from "../../handlers/runs.ts";
+import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
 import { createTask, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
-import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate } from "../contract/requests.ts";
+import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate, decodeUserRelease } from "../contract/requests.ts";
 import { CONTRACT_SCHEMA } from "../contract/schemas.generated.ts";
 import { toApiError } from "../contract/responses.ts";
 
@@ -128,15 +128,21 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
   );
   tool(
     "get_run",
-    "Get a run with its workspaces (one per repository), stages, steps and attempts (GET /runs/{run_id}).",
+    "Get a run with the worker holding it, its stages, steps and attempts (GET /runs/{run_id}).",
     objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]),
     async (args) => getRun(deps, user, asString(args["run_id"], "run_id")),
   );
   tool(
     "get_run_result",
-    "Get result.md of the run's last closed stage and the delivered branches, one per changed repository (GET /runs/{run_id}/result).",
+    "Get result.md of the run's last closed stage (GET /runs/{run_id}/result).",
     objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]),
     async (args) => getRunResult(deps, user, asString(args["run_id"], "run_id")),
+  );
+  tool(
+    "release_run",
+    "Return a run to the worker pool, e.g. when the worker holding it is gone; its running attempt is cancelled without counting (POST /runs/{run_id}/release).",
+    objectSchema({ run_id: UUID_SCHEMA, reason: { type: "string", minLength: 1, maxLength: 2000 } }, ["run_id"]),
+    async (args) => releaseRun(deps, user, asString(args["run_id"], "run_id"), decodeUserRelease(without(args, "run_id"))),
   );
   tool("get_settings", "Get the caller's shared settings (GET /settings).", empty, async () => getSettings(deps, user));
   tool(

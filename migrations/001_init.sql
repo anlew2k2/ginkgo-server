@@ -1,6 +1,6 @@
--- Ginkgo server schema, version 1 (docs/protocol.md, docs/openapi.yaml). Edited in place for API 2.0 (multi-repository
--- runs, protocol §14) because nothing was released. Append-only after the first release: add a new version file, never
--- edit a released one. Enum values are CHECK constraints that mirror src/domain.
+-- Ginkgo server schema, version 1 (docs/protocol.md, docs/openapi.yaml). Edited in place for API 3.0 (the engine does no
+-- Git orchestration, NG1–NG7) because nothing was released. Append-only after the first release: add a new version file,
+-- never edit a released one. Enum values are CHECK constraints that mirror src/domain.
 
 CREATE TABLE users (
   user_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -24,7 +24,7 @@ CREATE TABLE settings (
   version integer NOT NULL CHECK (version >= 1),
   step_attempts integer NOT NULL CHECK (step_attempts BETWEEN 1 AND 10),
   max_plan_steps integer NOT NULL CHECK (max_plan_steps BETWEEN 1 AND 200),
-  max_replans integer NOT NULL CHECK (max_replans BETWEEN 0 AND 20),
+  max_replans integer NOT NULL CHECK (max_replans BETWEEN 0 AND 50),
   step_timeout_minutes integer NOT NULL CHECK (step_timeout_minutes BETWEEN 1 AND 1440),
   notify_webhook_url text CHECK (notify_webhook_url ~ '^https?://'),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
@@ -57,22 +57,24 @@ CREATE TABLE runs (
   run_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   task_id uuid NOT NULL REFERENCES tasks (task_id),
   status text NOT NULL CHECK (status IN ('RUNNING', 'WAITING_FOR_HITL', 'CANCELLING', 'DONE', 'FAILED', 'CANCELLED')),
-  reason text CHECK (reason IN ('STEP_ATTEMPTS_EXHAUSTED', 'START_COMMIT_MISSING', 'INTEGRATION_DIVERGED', 'MERGE_FAILED',
-    'CANCELLED_BY_USER', 'BRANCH_DELIVERED')),
+  reason text CHECK (reason IN ('STEP_ATTEMPTS_EXHAUSTED', 'STEP_BLOCKED', 'CANCELLED_BY_USER')),
   workflow_slug text NOT NULL,
   workflow_version text NOT NULL,
   workflow_hash text NOT NULL,
   stage_count integer NOT NULL CHECK (stage_count >= 1),
   step_attempts integer NOT NULL CHECK (step_attempts BETWEEN 1 AND 10),
   max_plan_steps integer NOT NULL CHECK (max_plan_steps BETWEEN 1 AND 200),
-  max_replans integer NOT NULL CHECK (max_replans BETWEEN 0 AND 20),
+  max_replans integer NOT NULL CHECK (max_replans BETWEEN 0 AND 50),
   step_timeout_minutes integer NOT NULL CHECK (step_timeout_minutes BETWEEN 1 AND 1440),
   replans_used integer NOT NULL DEFAULT 0 CHECK (replans_used >= 0),
-  merge_failures integer NOT NULL DEFAULT 0 CHECK (merge_failures >= 0),
   next_ordinal integer NOT NULL DEFAULT 0 CHECK (next_ordinal >= 0),
-  -- {step_id, recorded_at, workspaces: [{repository, base_branch, base_commit, integration_branch}]}; latest intent
-  -- wins while the run has no run_workspaces rows; cleared when they are set (G1, MR3).
-  intent jsonb,
+  -- The worker holding the run (NG1, NG8): set by a claim, cleared by a release (NG4), an expired hold or a wait for
+  -- an answer (NG9). Kept when the run ends, so the run view still names its last worker. Deleting a worker row frees
+  -- its runs. A worker may hold any number of runs.
+  worker_id uuid REFERENCES workers (worker_id) ON DELETE SET NULL,
+  -- End of the hold (NG9): now + 1 hour at every claim, heartbeat and complete of the holder on this run. Meaningful
+  -- only while worker_id is set.
+  hold_expires_at timestamptz,
   started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   finished_at timestamptz,
   FOREIGN KEY (workflow_slug, workflow_version) REFERENCES workflow_versions (slug, version),
@@ -82,25 +84,9 @@ CREATE TABLE runs (
 CREATE UNIQUE INDEX runs_one_active_per_task ON runs (task_id) WHERE status IN ('RUNNING', 'WAITING_FOR_HITL', 'CANCELLING');
 CREATE INDEX runs_task_started ON runs (task_id, started_at DESC, run_id DESC);
 CREATE INDEX runs_running ON runs (started_at) WHERE status = 'RUNNING';
-
--- The repositories of a run (MR1, MR10): set once by a synthesis; one integration branch name for all rows (checked by
--- the server). Written only under the lock of the runs row (protocol §13).
-CREATE TABLE run_workspaces (
-  run_id uuid NOT NULL REFERENCES runs (run_id),
-  repository text NOT NULL CHECK (length(repository) BETWEEN 1 AND 1024),
-  position integer NOT NULL CHECK (position BETWEEN 0 AND 19),
-  base_branch text NOT NULL CHECK (length(base_branch) BETWEEN 1 AND 255),
-  base_commit text NOT NULL CHECK (base_commit ~ '^[0-9a-f]{40}$'),
-  integration_branch text NOT NULL CHECK (length(integration_branch) BETWEEN 1 AND 255),
-  integration_head text NOT NULL CHECK (integration_head ~ '^[0-9a-f]{40}$'),
-  -- {step_id, head, base} between pending-merge and merged (G3, MR5).
-  pending_merge jsonb,
-  -- Integration head verified on origin by the last stage's synthesis (G7, MR7).
-  delivered_commit text CHECK (delivered_commit ~ '^[0-9a-f]{40}$'),
-  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  PRIMARY KEY (run_id, repository),
-  UNIQUE (run_id, position)
-);
+-- Runs a worker holds (claims, NG8) and holds to expire lazily (NG9).
+CREATE INDEX runs_held ON runs (worker_id) WHERE status IN ('RUNNING', 'WAITING_FOR_HITL', 'CANCELLING');
+CREATE INDEX runs_hold_expiry ON runs (hold_expires_at) WHERE worker_id IS NOT NULL AND status IN ('RUNNING', 'WAITING_FOR_HITL', 'CANCELLING');
 
 CREATE TABLE stages (
   run_id uuid NOT NULL REFERENCES runs (run_id),
@@ -120,45 +106,26 @@ CREATE TABLE steps (
   stage_index integer NOT NULL,
   local_id text NOT NULL,
   ordinal integer NOT NULL CHECK (ordinal >= 0),
-  type text NOT NULL CHECK (type IN ('plan', 'task', 'synthesis', 'resolve')),
-  source text NOT NULL CHECK (source IN ('DECLARED', 'PLAN', 'REPLAN', 'RESOLVE')),
+  type text NOT NULL CHECK (type IN ('plan', 'task', 'synthesis')),
+  source text NOT NULL CHECK (source IN ('DECLARED', 'PLAN', 'REPLAN')),
   instruction_step_id text,
   depends_on text[] NOT NULL DEFAULT '{}',
-  writes_code boolean NOT NULL DEFAULT false,
-  -- The repository a code-writing step changes (MR4); null for steps that do not write code, and for a declared
-  -- code-writing step until its first claim in a single-repository run.
-  repository text,
   actions text[] NOT NULL DEFAULT '{}',
   content text,
   status text NOT NULL CHECK (status IN ('PENDING', 'READY', 'RUNNING', 'WAITING_FOR_HITL', 'DONE', 'NO_OP', 'FAILED', 'CANCELLED')),
   failed_attempts integer NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
-  start_commit text CHECK (start_commit ~ '^[0-9a-f]{40}$'),
-  head_commit text CHECK (head_commit ~ '^[0-9a-f]{40}$'),
-  branch text,
-  merge_state text NOT NULL DEFAULT 'NONE' CHECK (merge_state IN ('NONE', 'PENDING', 'MERGED', 'CONFLICT', 'ABANDONED')),
-  merge_queued_at timestamptz,
-  -- The conflicted step a RESOLVE step resolves (G4).
-  resolves_step_id text,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (run_id, step_id),
   UNIQUE (run_id, ordinal),
-  FOREIGN KEY (run_id, stage_index) REFERENCES stages (run_id, stage_index),
-  FOREIGN KEY (run_id, resolves_step_id) REFERENCES steps (run_id, step_id),
-  FOREIGN KEY (run_id, repository) REFERENCES run_workspaces (run_id, repository),
-  CHECK ((type = 'resolve') = (resolves_step_id IS NOT NULL)),
-  CHECK (repository IS NULL OR writes_code),
-  CHECK (merge_state = 'NONE' OR repository IS NOT NULL),
-  CHECK (merge_state = 'NONE' OR (head_commit IS NOT NULL AND branch IS NOT NULL AND merge_queued_at IS NOT NULL))
+  FOREIGN KEY (run_id, stage_index) REFERENCES stages (run_id, stage_index)
 );
 CREATE INDEX steps_ready ON steps (run_id, stage_index, ordinal) WHERE status = 'READY';
-CREATE INDEX steps_merge_pending ON steps (run_id, merge_queued_at, ordinal) WHERE merge_state = 'PENDING';
 
 CREATE TABLE attempts (
   attempt_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   run_id uuid NOT NULL REFERENCES runs (run_id),
-  kind text NOT NULL CHECK (kind IN ('STEP', 'MERGE')),
-  step_id text,
+  step_id text NOT NULL,
   -- Deleting a worker row revokes it; its attempts keep the name it had.
   worker_id uuid REFERENCES workers (worker_id) ON DELETE SET NULL,
   worker_name text NOT NULL,
@@ -168,26 +135,32 @@ CREATE TABLE attempts (
   lease_expires_at timestamptz NOT NULL,
   -- Input refs listed in the claim, in order (O2); only these are readable.
   input_refs text[] NOT NULL DEFAULT '{}',
-  failure_cause text CHECK (failure_cause IN ('PROVIDER', 'INVALID_OUTPUT', 'TIMEOUT', 'GIT', 'HARNESS', 'NO_ACCESS',
-    'START_COMMIT_MISSING', 'INTEGRATION_DIVERGED')),
+  failure_cause text CHECK (failure_cause IN ('PROVIDER', 'INVALID_OUTPUT', 'TIMEOUT', 'HARNESS', 'BLOCKED')),
   failure_detail text,
+  -- A CANCELLED attempt closed by a release (NG4): who released the run and why. Shown to the next attempt in
+  -- attempts.md.
+  released_by text CHECK (released_by IN ('worker', 'user')),
+  release_reason text,
   usage jsonb,
   result_md text,
-  -- Idempotent complete: hash of the accepted body and the response it produced.
+  -- Idempotent complete and worker release: hash of the accepted body and the response it produced. Null on an
+  -- attempt the server closed (lease expiry, user release).
   request_hash text,
   response jsonb,
   started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   finished_at timestamptz,
   FOREIGN KEY (run_id, step_id) REFERENCES steps (run_id, step_id),
-  CHECK ((kind = 'STEP') = (step_id IS NOT NULL)),
   CHECK ((status = 'RUNNING') = (finished_at IS NULL)),
   CHECK ((failure_cause IS NULL) = (failure_detail IS NULL)),
+  CHECK (released_by IS NULL OR status = 'CANCELLED'),
+  CHECK (release_reason IS NULL OR released_by IS NOT NULL),
   CHECK ((request_hash IS NULL) = (response IS NULL))
 );
--- At most one RUNNING MERGE attempt per run (G2) and one RUNNING attempt per step.
-CREATE UNIQUE INDEX attempts_one_running_merge ON attempts (run_id) WHERE kind = 'MERGE' AND status = 'RUNNING';
-CREATE UNIQUE INDEX attempts_one_running_step ON attempts (run_id, step_id) WHERE kind = 'STEP' AND status = 'RUNNING';
+-- A run runs one step at a time (NG3): at most one RUNNING attempt per run.
+CREATE UNIQUE INDEX attempts_one_running_per_run ON attempts (run_id) WHERE status = 'RUNNING';
 CREATE INDEX attempts_running_lease ON attempts (lease_expires_at) WHERE status = 'RUNNING';
+-- A worker runs at most 2 attempts at once (NG8, checked at claim).
+CREATE INDEX attempts_running_worker ON attempts (worker_id) WHERE status = 'RUNNING';
 CREATE INDEX attempts_run ON attempts (run_id, started_at);
 
 CREATE TABLE questions (
@@ -208,14 +181,6 @@ CREATE TABLE questions (
 );
 CREATE INDEX questions_run ON questions (run_id, number);
 
--- Workers excluded from a run after NO_ACCESS (X3).
-CREATE TABLE run_worker_exclusions (
-  run_id uuid NOT NULL REFERENCES runs (run_id),
-  worker_id uuid NOT NULL REFERENCES workers (worker_id) ON DELETE CASCADE,
-  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  PRIMARY KEY (run_id, worker_id)
-);
-
 -- Idempotency-Key records for POST /tasks and POST /tasks/{id}/answers (K9).
 CREATE TABLE idempotency_keys (
   user_id uuid NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
@@ -228,12 +193,11 @@ CREATE TABLE idempotency_keys (
   PRIMARY KEY (user_id, operation, key)
 );
 
--- Domain events of a run (notifications sent, branch delivered, lease lost, merge conflict).
+-- Domain events of a run (notifications sent, lease lost, run released).
 CREATE TABLE events (
   event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   run_id uuid NOT NULL REFERENCES runs (run_id),
-  kind text NOT NULL CHECK (kind IN ('QUESTION_OPENED', 'RUN_DONE', 'RUN_FAILED', 'RUN_CANCELLED', 'BRANCH_DELIVERED',
-    'LEASE_LOST', 'MERGE_CONFLICT', 'WORKER_EXCLUDED')),
+  kind text NOT NULL CHECK (kind IN ('QUESTION_OPENED', 'RUN_DONE', 'RUN_FAILED', 'RUN_CANCELLED', 'LEASE_LOST', 'RUN_RELEASED')),
   payload jsonb NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );

@@ -18,7 +18,7 @@ describe("authentication, tenancy, meta and routing", () => {
   it("serves /meta without a token", async () => {
     const meta = await h.call("GET", "/meta");
     expect(meta.status).toBe(200);
-    expect(meta.body).toEqual({ api_version: "2.0", server_commit: "test-commit", workflows_url: h.site.url });
+    expect(meta.body).toEqual({ api_version: "3.0", server_commit: "test-commit", workflows_url: h.site.url });
   });
 
   it("rejects missing, unknown and wrong-kind tokens with 401", async () => {
@@ -42,6 +42,7 @@ describe("authentication, tenancy, meta and routing", () => {
     expect((await h.call("GET", `/tasks/${taskId}/runs`, asBob)).status).toBe(404);
     expect((await h.call("GET", `/runs/${runId}`, asBob)).status).toBe(404);
     expect((await h.call("GET", `/runs/${runId}/result`, asBob)).status).toBe(404);
+    expect((await h.call("POST", `/runs/${runId}/release`, asBob)).status).toBe(404);
     const answers = await h.call("POST", `/tasks/${taskId}/answers`, {
       ...asBob,
       body: { answers: [{ question: 1, text: "x" }] },
@@ -154,7 +155,7 @@ describe("tasks, settings and idempotency keys", () => {
     const user = await h.createUser("settings");
     const worker = await h.createWorker(user.userId, "settings-worker");
     const initial = await h.call("GET", "/settings", { token: user.token });
-    expect(initial.body).toEqual({ version: 1, step_attempts: 2, max_plan_steps: 50, max_replans: 5, step_timeout_minutes: 90, notify_webhook_url: null });
+    expect(initial.body).toEqual({ version: 1, step_attempts: 2, max_plan_steps: 50, max_replans: 20, step_timeout_minutes: 90, notify_webhook_url: null });
     const update = { ...initial.body, step_attempts: 4, max_replans: 1, notify_webhook_url: "https://hooks.example.com/x" };
     const saved = await h.call("PUT", "/settings", { token: user.token, body: update });
     expect(saved.body).toMatchObject({ version: 2, step_attempts: 4 });
@@ -165,6 +166,15 @@ describe("tasks, settings and idempotency keys", () => {
     expect(ftp.status).toBe(400);
     const range = await h.call("PUT", "/settings", { token: user.token, body: { ...update, version: 2, step_attempts: 11 } });
     expect(range.status).toBe(400);
+    // NG13: the replan quota ranges from 0 to 50.
+    expect((await h.call("PUT", "/settings", { token: user.token, body: { ...update, version: 2, max_replans: 51 } })).status).toBe(400);
+    expect((await h.call("PUT", "/settings", { token: user.token, body: { ...update, version: 2, max_replans: -1 } })).status).toBe(400);
+    const most = await h.call("PUT", "/settings", { token: user.token, body: { ...update, version: 2, max_replans: 50 } });
+    expect(most.body).toMatchObject({ version: 3, max_replans: 50 });
+    const fewest = await h.call("PUT", "/settings", { token: user.token, body: { ...update, version: 3, max_replans: 0 } });
+    expect(fewest.body).toMatchObject({ version: 4, max_replans: 0 });
+    await h.call("PUT", "/settings", { token: user.token, body: { ...update, version: 4 } });
+    await expect(h.db.sql`update settings set max_replans = 51 where user_id = ${user.userId}`).rejects.toThrow(/max_replans/);
     const { runId } = await startTask(h, user.token, "quick");
     const run = await h.call("GET", `/runs/${runId}`, { token: user.token });
     expect(run.body.limits).toEqual({ step_attempts: 4, max_plan_steps: 50, max_replans: 1, step_timeout_minutes: 90 });

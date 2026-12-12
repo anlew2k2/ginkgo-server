@@ -11,7 +11,7 @@ describe("lease expiry, failure counting and cancel", () => {
     await h.close();
   });
 
-  it("counts lease loss, exhausts attempts, fails the run and tells other attempts to stop", async () => {
+  it("counts lease loss, exhausts attempts and fails the run", async () => {
     const a = await actors(h, "leases");
     const w = a.worker.token;
     const { taskId, runId } = await startTask(h, a.user.token);
@@ -20,11 +20,11 @@ describe("lease expiry, failure counting and cancel", () => {
     const first = await claimStep(h, w, "intake.check");
     await h.expireLease(first.attempt_id);
 
-    const second = await claimStep(h, w, "intake.check");
+    const retry = await claimStep(h, w, "intake.check");
     const lostBeat = await h.call("POST", `/attempts/${first.attempt_id}/heartbeat`, { token: w });
     expect(lostBeat.status).toBe(409);
     expect(lostBeat.body.error.code).toBe("LEASE_LOST");
-    const lostComplete = await done(h, w, second.attempt_id).then(() => complete(h, w, first.attempt_id, { outcome: "DONE" }));
+    const lostComplete = await done(h, w, retry.attempt_id).then(() => complete(h, w, first.attempt_id, { outcome: "DONE" }));
     expect(lostComplete.status).toBe(409);
     expect(lostComplete.body.error.code).toBe("LEASE_LOST");
 
@@ -43,9 +43,11 @@ describe("lease expiry, failure counting and cancel", () => {
     expect(stepOf(detail, "intake.check").failed_attempts).toBe(1);
     expect(detail.attempts.map((attempt: { status: string }) => attempt.status)).toContain("LEASE_LOST");
 
+    // NG8: the worker runs a second attempt in another run, and no third one.
     const other = await startTask(h, a.user.token, "simple");
     const otherPlan = await claimStep(h, w, "intake.plan");
     expect(otherPlan.run.run_id).toBe(other.runId);
+    expect(await claim(h, w)).toBeNull();
 
     await h.expireLease(retryA.attempt_id);
     detail = await runDetail(h, a.user.token, runId);
@@ -62,24 +64,26 @@ describe("lease expiry, failure counting and cancel", () => {
     expect(runs.body.runs.map((run: { run_id: string }) => run.run_id)).toEqual([restarted.body.run_id, runId]);
   });
 
-  it("sends cancel_requested to running attempts of a run that failed elsewhere", async () => {
-    const a = await actors(h, "fanout");
+  it("fails the run at once on BLOCKED, without retrying, and returns the report as the run result (NG11)", async () => {
+    const a = await actors(h, "blocked");
     const w = a.worker.token;
-    const { runId } = await startTask(h, a.user.token);
+    const { taskId, runId } = await startTask(h, a.user.token);
     const plan = await claimStep(h, w, "intake.plan");
-    await done(h, w, plan.attempt_id, { nodes: [{ id: "x", content: "x" }] });
+    await done(h, w, plan.attempt_id, { nodes: [{ id: "x", content: "x" }], result_md: "plan" });
     const check = await claimStep(h, w, "intake.check");
-    const x = await claimStep(h, w, "intake.x");
-    await complete(h, w, check.attempt_id, { outcome: "FAILED", failure: { cause: "TIMEOUT", detail: "slow" } });
-    const check2 = await claimStep(h, w, "intake.check");
-    const ack = await complete(h, w, check2.attempt_id, { outcome: "FAILED", failure: { cause: "INVALID_OUTPUT", detail: "bad json" } });
-    expect(ack.body).toMatchObject({ step_status: "FAILED", run_status: "FAILED" });
-    const beat = await h.call("POST", `/attempts/${x.attempt_id}/heartbeat`, { token: w });
-    expect(beat.status).toBe(200);
-    expect(beat.body.cancel_requested).toBe(true);
-    const late = await done(h, w, x.attempt_id);
-    expect(late).toMatchObject({ status: "DONE", step_status: "CANCELLED", run_status: "FAILED" });
-    expect((await runDetail(h, a.user.token, runId)).status).toBe("FAILED");
+    const report = "# Blocked\n\nThe task needs production credentials that no one provided.";
+    const ack = await complete(h, w, check.attempt_id, { outcome: "FAILED", failure: { cause: "BLOCKED", detail: "needs credentials" }, result_md: report });
+    expect(ack.body).toMatchObject({ status: "FAILED", step_status: "FAILED", run_status: "FAILED" });
+    const detail = await runDetail(h, a.user.token, runId);
+    expect(detail).toMatchObject({ status: "FAILED", reason: "STEP_BLOCKED" });
+    expect(stepOf(detail, "intake.check")).toMatchObject({ status: "FAILED", failed_attempts: 0 });
+    expect(stepStatuses(detail)).toMatchObject({ "intake.x": "CANCELLED", "intake.synthesis": "CANCELLED" });
+    expect(detail.stages[0].status).toBe("FAILED");
+    expect(await claim(h, w)).toBeNull();
+    const result = await h.call("GET", `/runs/${runId}/result`, { token: a.user.token });
+    expect(result.body).toEqual({ run_id: runId, status: "FAILED", result_md: report });
+    const task = await h.call("GET", `/tasks/${taskId}`, { token: a.user.token });
+    expect(task.body).toMatchObject({ status: "FAILED", reason: "STEP_BLOCKED" });
   });
 
   it("cancels: CANCELLING while attempts run, CANCELLED when they stop", async () => {
@@ -128,31 +132,5 @@ describe("lease expiry, failure counting and cancel", () => {
     const detail = await runDetail(h, a.user.token, busy.runId);
     expect(detail.status).toBe("CANCELLED");
     expect(stepOf(detail, "intake.plan")).toMatchObject({ status: "CANCELLED", failed_attempts: 0 });
-  });
-
-  it("excludes a worker after NO_ACCESS and reports NO_ELIGIBLE_WORKER when every worker is excluded", async () => {
-    const isolated = await createHarness();
-    try {
-      const user = await isolated.createUser("solo");
-      const w1 = await isolated.createWorker(user.userId, "w1");
-      const w2 = await isolated.createWorker(user.userId, "w2");
-      const { taskId, runId } = await startTask(isolated, user.token);
-      const first = await claimStep(isolated, w1.token, "intake.plan");
-      const ack = await complete(isolated, w1.token, first.attempt_id, { outcome: "FAILED", failure: { cause: "NO_ACCESS", detail: "denied" } });
-      expect(ack.body).toMatchObject({ step_status: "READY", run_status: "RUNNING" });
-      expect(await claim(isolated, w1.token)).toBeNull();
-      expect((await isolated.call("GET", `/tasks/${taskId}`, { token: user.token })).body.reason).toBeNull();
-      const second = await claimStep(isolated, w2.token, "intake.plan");
-      await complete(isolated, w2.token, second.attempt_id, { outcome: "FAILED", failure: { cause: "NO_ACCESS", detail: "denied" } });
-      const task = await isolated.call("GET", `/tasks/${taskId}`, { token: user.token });
-      expect(task.body).toMatchObject({ status: "IN_PROGRESS", reason: "NO_ELIGIBLE_WORKER" });
-      const detail = await runDetail(isolated, user.token, runId);
-      expect(stepOf(detail, "intake.plan")).toMatchObject({ status: "READY", failed_attempts: 0 });
-      const w3 = await isolated.createWorker(user.userId, "w3");
-      expect((await isolated.call("GET", `/tasks/${taskId}`, { token: user.token })).body.reason).toBeNull();
-      await claimStep(isolated, w3.token, "intake.plan");
-    } finally {
-      await isolated.close();
-    }
   });
 });

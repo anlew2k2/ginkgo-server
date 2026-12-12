@@ -8,10 +8,6 @@ export const CONTRACT_SCHEMA = {
       "type": "string",
       "format": "uuid"
     },
-    "CommitSha": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{40}$"
-    },
     "Slug": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,31}$"
@@ -58,8 +54,7 @@ export const CONTRACT_SCHEMA = {
       "enum": [
         "plan",
         "task",
-        "synthesis",
-        "resolve"
+        "synthesis"
       ]
     },
     "StepSource": {
@@ -67,10 +62,9 @@ export const CONTRACT_SCHEMA = {
       "enum": [
         "DECLARED",
         "PLAN",
-        "REPLAN",
-        "RESOLVE"
+        "REPLAN"
       ],
-      "description": "DECLARED from index.yaml; PLAN nodes of a plan step; REPLAN nodes and synthesis of a replan; RESOLVE from a merge conflict."
+      "description": "DECLARED from index.yaml; PLAN nodes of a plan step; REPLAN nodes and synthesis of a replan."
     },
     "TaskStatus": {
       "type": "string",
@@ -119,18 +113,7 @@ export const CONTRACT_SCHEMA = {
         "FAILED",
         "CANCELLED"
       ],
-      "description": "PENDING waits on dependencies or merges; READY is claimable."
-    },
-    "MergeStateName": {
-      "type": "string",
-      "enum": [
-        "NONE",
-        "PENDING",
-        "MERGED",
-        "CONFLICT",
-        "ABANDONED"
-      ],
-      "description": "NONE for steps without code changes; PENDING after a code-writing step finished with a new head; ABANDONED when the run stopped before the merge."
+      "description": "PENDING waits on dependencies; READY is claimable (one step of a run runs at a time)."
     },
     "AttemptStatus": {
       "type": "string",
@@ -156,29 +139,23 @@ export const CONTRACT_SCHEMA = {
     },
     "FailureCause": {
       "type": "string",
+      "description": "`BLOCKED`: the agent concluded it cannot do the step; not retried, the step, stage and run fail at once\n(`STEP_BLOCKED`, NG11) and `result_md` is the report. `INVALID_OUTPUT`: unusable agent output. Every cause\nexcept `BLOCKED` counts against `step_attempts`.\n",
       "enum": [
         "PROVIDER",
         "INVALID_OUTPUT",
         "TIMEOUT",
-        "GIT",
         "HARNESS",
-        "NO_ACCESS",
-        "START_COMMIT_MISSING",
-        "INTEGRATION_DIVERGED"
+        "BLOCKED"
       ]
     },
     "ReasonCode": {
       "type": "string",
       "description": "Why a task or run is in its status. Clients render their own text.",
       "enum": [
-        "NO_ELIGIBLE_WORKER",
         "WAITING_FOR_ANSWER",
         "STEP_ATTEMPTS_EXHAUSTED",
-        "START_COMMIT_MISSING",
-        "INTEGRATION_DIVERGED",
-        "MERGE_FAILED",
-        "CANCELLED_BY_USER",
-        "BRANCH_DELIVERED"
+        "STEP_BLOCKED",
+        "CANCELLED_BY_USER"
       ]
     },
     "InputRef": {
@@ -205,8 +182,6 @@ export const CONTRACT_SCHEMA = {
             "ATTEMPT_CLOSED",
             "VERSION_CONFLICT",
             "IDEMPOTENCY_CONFLICT",
-            "INTEGRATION_HEAD_MISMATCH",
-            "WORKSPACE_ALREADY_SET",
             "QUESTION_NOT_OPEN",
             "PAYLOAD_TOO_LARGE",
             "WORKFLOWS_UNAVAILABLE",
@@ -246,7 +221,7 @@ export const CONTRACT_SCHEMA = {
           "type": "string",
           "pattern": "^[0-9]+\\.[0-9]+$",
           "examples": [
-            "2.0"
+            "3.0"
           ]
         },
         "server_commit": {
@@ -437,7 +412,7 @@ export const CONTRACT_SCHEMA = {
         "max_replans": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 20
+          "maximum": 50
         },
         "step_timeout_minutes": {
           "type": "integer",
@@ -502,7 +477,7 @@ export const CONTRACT_SCHEMA = {
         "max_replans": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 20
+          "maximum": 50
         },
         "step_timeout_minutes": {
           "type": "integer",
@@ -519,222 +494,15 @@ export const CONTRACT_SCHEMA = {
         }
       }
     },
-    "Repository": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 1024,
-      "description": "A repository as the synthesis chose it: its `origin` URL, or a name the worker resolves to a checkout in its\nworkspaces (C18). It identifies the repository within the run and is compared byte for byte.\n"
-    },
-    "Workspace": {
+    "RunWorker": {
       "type": "object",
       "required": [
-        "repository",
-        "base_branch",
-        "base_commit",
-        "integration_branch"
+        "name"
       ],
+      "description": "The worker holding the run (NG1).",
       "properties": {
-        "repository": {
-          "$ref": "#/$defs/Repository"
-        },
-        "base_branch": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
-        "base_commit": {
-          "$ref": "#/$defs/CommitSha"
-        },
-        "integration_branch": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255,
-          "description": "Never under `ginkgo/`"
-        }
-      }
-    },
-    "WorkspaceRequest": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/Workspace"
-        }
-      ],
-      "unevaluatedProperties": false
-    },
-    "WorkspaceSet": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 20,
-      "description": "The repositories of a run (MR1). Rules the server checks (400 INVALID_REQUEST): every `repository` appears once,\nand every entry has the same `integration_branch`, never under `ginkgo/`. The order is kept and is the order of\n`workspaces` everywhere else.\n",
-      "items": {
-        "$ref": "#/$defs/WorkspaceRequest"
-      }
-    },
-    "IntentRequest": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "workspaces"
-      ],
-      "properties": {
-        "workspaces": {
-          "$ref": "#/$defs/WorkspaceSet"
-        }
-      }
-    },
-    "RunWorkspace": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/Workspace"
-        },
-        {
-          "type": "object",
-          "required": [
-            "integration_head"
-          ],
-          "properties": {
-            "integration_head": {
-              "$ref": "#/$defs/CommitSha"
-            }
-          }
-        }
-      ]
-    },
-    "Intent": {
-      "type": "object",
-      "required": [
-        "step_id",
-        "recorded_at",
-        "workspaces"
-      ],
-      "properties": {
-        "step_id": {
-          "$ref": "#/$defs/StepKey"
-        },
-        "recorded_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "workspaces": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 20,
-          "items": {
-            "$ref": "#/$defs/Workspace"
-          }
-        }
-      }
-    },
-    "PendingMerge": {
-      "type": "object",
-      "required": [
-        "step_id",
-        "head",
-        "base"
-      ],
-      "properties": {
-        "step_id": {
-          "$ref": "#/$defs/StepKey"
-        },
-        "head": {
-          "$ref": "#/$defs/CommitSha"
-        },
-        "base": {
-          "$ref": "#/$defs/CommitSha"
-        }
-      }
-    },
-    "MergeRef": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "step_id",
-        "head"
-      ],
-      "properties": {
-        "step_id": {
-          "$ref": "#/$defs/StepKey"
-        },
-        "head": {
-          "$ref": "#/$defs/CommitSha"
-        }
-      }
-    },
-    "PendingStep": {
-      "type": "object",
-      "required": [
-        "step_id",
-        "branch",
-        "head_commit"
-      ],
-      "properties": {
-        "step_id": {
-          "$ref": "#/$defs/StepKey"
-        },
-        "branch": {
-          "type": "string",
-          "description": "`ginkgo/<run_id>/<step_id>`"
-        },
-        "head_commit": {
-          "$ref": "#/$defs/CommitSha"
-        }
-      }
-    },
-    "MergeRepository": {
-      "type": "object",
-      "required": [
-        "repository",
-        "integration_branch",
-        "integration_head",
-        "pending_merge",
-        "pending"
-      ],
-      "properties": {
-        "repository": {
-          "$ref": "#/$defs/Repository"
-        },
-        "integration_branch": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
-        },
-        "integration_head": {
-          "$ref": "#/$defs/CommitSha"
-        },
-        "pending_merge": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/PendingMerge"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pending": {
-          "type": "array",
-          "maxItems": 20,
-          "description": "Steps of this repository waiting to merge, oldest first (merge_queued_at, then ordinal); at most 20.",
-          "items": {
-            "$ref": "#/$defs/PendingStep"
-          }
-        }
-      }
-    },
-    "MergeState": {
-      "type": "object",
-      "required": [
-        "repositories"
-      ],
-      "description": "Merge state of the run, one entry per repository of `workspaces`, in the same order (MR5).",
-      "properties": {
-        "repositories": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 20,
-          "items": {
-            "$ref": "#/$defs/MergeRepository"
-          }
+        "name": {
+          "type": "string"
         }
       }
     },
@@ -745,9 +513,7 @@ export const CONTRACT_SCHEMA = {
         "task_id",
         "workflow_slug",
         "workflow_version",
-        "workflow_hash",
-        "workspaces",
-        "intent"
+        "workflow_hash"
       ],
       "properties": {
         "run_id": {
@@ -764,25 +530,6 @@ export const CONTRACT_SCHEMA = {
         },
         "workflow_hash": {
           "$ref": "#/$defs/WorkflowHash"
-        },
-        "workspaces": {
-          "type": "array",
-          "maxItems": 20,
-          "description": "The run's repositories with their integration heads; empty until a synthesis set them (MR1).",
-          "items": {
-            "$ref": "#/$defs/RunWorkspace"
-          }
-        },
-        "intent": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/Intent"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Latest integration-branch intent (the whole set) while the run has no workspaces (G1 recovery, MR3); null otherwise."
         }
       }
     },
@@ -798,12 +545,8 @@ export const CONTRACT_SCHEMA = {
         "source",
         "instruction_step_id",
         "depends_on",
-        "writes_code",
-        "repository",
         "actions",
-        "content",
-        "start_commit",
-        "resolves"
+        "content"
       ],
       "properties": {
         "step_id": {
@@ -836,27 +579,13 @@ export const CONTRACT_SCHEMA = {
             "string",
             "null"
           ],
-          "description": "Id of the declared step in index.yaml whose instruction applies (a replan synthesis uses its stage's synthesis); null for PLAN, REPLAN nodes and RESOLVE."
+          "description": "Id of the declared step in index.yaml whose instruction applies (a replan synthesis uses its stage's synthesis); null for PLAN and REPLAN nodes."
         },
         "depends_on": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/StepKey"
           }
-        },
-        "writes_code": {
-          "type": "boolean"
-        },
-        "repository": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/Repository"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The repository a code-writing step changes (MR4): the node's `repository`; for RESOLVE, the conflicted step's;\nfor a declared code-writing step, the run's only repository when the run has exactly one. Null when the step\ndoes not write code, or when a declared code-writing step runs in a run with zero or several repositories.\n"
         },
         "actions": {
           "type": "array",
@@ -870,28 +599,6 @@ export const CONTRACT_SCHEMA = {
             "null"
           ],
           "description": "Instruction of a plan-generated node; null otherwise"
-        },
-        "start_commit": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/CommitSha"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set at the first claim of a code-writing step from the integration_head of its repository and reused by every attempt; null when the step has no repository."
-        },
-        "resolves": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/PendingStep"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "For RESOLVE steps, the conflicted step's branch and head."
         }
       }
     },
@@ -935,24 +642,15 @@ export const CONTRACT_SCHEMA = {
       "type": "object",
       "required": [
         "attempt_id",
-        "kind",
         "lease_expires_at",
         "run",
         "step",
         "limits",
-        "inputs",
-        "merge"
+        "inputs"
       ],
       "properties": {
         "attempt_id": {
           "$ref": "#/$defs/Uuid"
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "STEP",
-            "MERGE"
-          ]
         },
         "lease_expires_at": {
           "type": "string",
@@ -962,36 +660,16 @@ export const CONTRACT_SCHEMA = {
           "$ref": "#/$defs/ClaimRun"
         },
         "step": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/ClaimStep"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set when kind = STEP"
+          "$ref": "#/$defs/ClaimStep"
         },
         "limits": {
           "$ref": "#/$defs/ClaimLimits"
         },
         "inputs": {
           "type": "array",
-          "description": "Empty for MERGE.",
           "items": {
             "$ref": "#/$defs/ClaimInput"
           }
-        },
-        "merge": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/MergeState"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set when kind = MERGE"
         }
       }
     },
@@ -1019,18 +697,6 @@ export const CONTRACT_SCHEMA = {
             "pattern": "^[a-z][a-z0-9.-]{0,127}$"
           },
           "default": []
-        },
-        "writes_code": {
-          "type": "boolean",
-          "default": false
-        },
-        "repository": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/Repository"
-            }
-          ],
-          "description": "Required when `writes_code` is true and forbidden otherwise (MR4); it must name a repository of the run's\n`workspaces`, or of the `workspaces` sent in the same completion. The server checks these rules after the\nschema: 400 INVALID_REQUEST.\n"
         },
         "actions": {
           "type": "array",
@@ -1077,29 +743,6 @@ export const CONTRACT_SCHEMA = {
         }
       }
     },
-    "BranchDelivered": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "repository",
-        "branch",
-        "commit"
-      ],
-      "properties": {
-        "repository": {
-          "$ref": "#/$defs/Repository"
-        },
-        "branch": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255,
-          "description": "The run's integration branch"
-        },
-        "commit": {
-          "$ref": "#/$defs/CommitSha"
-        }
-      }
-    },
     "Completion": {
       "type": "object",
       "additionalProperties": false,
@@ -1108,7 +751,7 @@ export const CONTRACT_SCHEMA = {
         "workflow_version",
         "result_md"
       ],
-      "description": "Rules the server applies verbatim (A1, O4):\n- STEP plan DONE: `nodes` (may be empty) are added to the stage with source PLAN.\n- STEP synthesis DONE: either `nodes` (replan: nodes with source REPLAN plus a new synthesis) or `stage_result`\n  (closes the stage; the next stage's declared steps are created; the last stage closing makes the run DONE).\n  Outcome NO_OP on a synthesis closes the stage with NO_OP.\n- `workspaces` only on a synthesis, at most once per run, equal to the intent this step recorded (same entries,\n  same order).\n- Node `repository`: required iff `writes_code`; names a repository of the run or of this completion's `workspaces`.\n- `git.head_commit` on code-writing steps; a head different from `start_commit` sets `merge_state: PENDING`.\n- `git.branches_delivered` on the last stage's synthesis records each repository's delivered commit and the run\n  reason BRANCH_DELIVERED.\n- NEEDS_HUMAN opens one question whose body is `result_md`.\n- MERGE attempts send DONE (no pending merges left in this attempt) or FAILED.\n",
+      "description": "Rules the server applies verbatim (A1, O4):\n- Plan DONE: `nodes` (may be empty) are added to the stage with source PLAN.\n- Synthesis DONE: either `nodes` (replan: nodes with source REPLAN plus a new synthesis) or `stage_result`\n  (closes the stage; the next stage's declared steps are created; the last stage closing makes the run DONE).\n  Outcome NO_OP on a synthesis closes the stage with NO_OP.\n- NEEDS_HUMAN opens one question whose body is `result_md`.\n- CANCELLED puts the step back to READY without counting it (CANCELLED in a CANCELLING run).\n",
       "properties": {
         "outcome": {
           "$ref": "#/$defs/Outcome"
@@ -1144,27 +787,6 @@ export const CONTRACT_SCHEMA = {
             "NO_OP"
           ]
         },
-        "workspaces": {
-          "$ref": "#/$defs/WorkspaceSet"
-        },
-        "git": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "head_commit": {
-              "$ref": "#/$defs/CommitSha"
-            },
-            "branches_delivered": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 20,
-              "description": "G7, MR7: one entry per repository whose integration head moved past its base commit, each verified with\n`ls-remote`. Synthesis only. 400 INVALID_REQUEST when a repository is not one of the run's, appears\ntwice, or `branch` differs from the run's integration branch.\n",
-              "items": {
-                "$ref": "#/$defs/BranchDelivered"
-              }
-            }
-          }
-        },
         "usage": {
           "$ref": "#/$defs/Usage"
         },
@@ -1193,14 +815,7 @@ export const CONTRACT_SCHEMA = {
           "$ref": "#/$defs/AttemptStatus"
         },
         "step_status": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/StepStatus"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/StepStatus"
         },
         "run_status": {
           "$ref": "#/$defs/RunStatus"
@@ -1211,6 +826,34 @@ export const CONTRACT_SCHEMA = {
             "null"
           ],
           "description": "Set when the completion opened a question"
+        }
+      }
+    },
+    "ReleaseReason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "RunStatusEntry": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "status",
+        "finished_at"
+      ],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "finished_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
         }
       }
     },
@@ -1225,7 +868,7 @@ export const CONTRACT_SCHEMA = {
         "workflow_version",
         "workflow_hash",
         "limits",
-        "workspaces",
+        "worker",
         "started_at",
         "finished_at"
       ],
@@ -1261,13 +904,16 @@ export const CONTRACT_SCHEMA = {
         "limits": {
           "$ref": "#/$defs/Limits"
         },
-        "workspaces": {
-          "type": "array",
-          "maxItems": 20,
-          "description": "The run's repositories in declaration order; empty when the run has none (MR1).",
-          "items": {
-            "$ref": "#/$defs/RunWorkspace"
-          }
+        "worker": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RunWorker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The worker holding the run (NG8, NG9): set by a claim; null again after a release, an expired hold, or when\nthe run starts waiting for an answer. A finished run keeps the worker that held it last. Null also when that\nworker row was deleted.\n"
         },
         "started_at": {
           "type": "string",
@@ -1286,7 +932,6 @@ export const CONTRACT_SCHEMA = {
       "type": "object",
       "required": [
         "attempt_id",
-        "kind",
         "step_id",
         "worker_name",
         "worker_version",
@@ -1301,22 +946,8 @@ export const CONTRACT_SCHEMA = {
         "attempt_id": {
           "$ref": "#/$defs/Uuid"
         },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "STEP",
-            "MERGE"
-          ]
-        },
         "step_id": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/StepKey"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/StepKey"
         },
         "worker_name": {
           "type": "string"
@@ -1390,12 +1021,8 @@ export const CONTRACT_SCHEMA = {
         "source",
         "status",
         "depends_on",
-        "writes_code",
-        "repository",
         "actions",
-        "merge_state",
-        "failed_attempts",
-        "head_commit"
+        "failed_attempts"
       ],
       "properties": {
         "step_id": {
@@ -1416,43 +1043,16 @@ export const CONTRACT_SCHEMA = {
             "$ref": "#/$defs/StepKey"
           }
         },
-        "writes_code": {
-          "type": "boolean"
-        },
-        "repository": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/Repository"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The repository a code-writing step changes (MR4)"
-        },
         "actions": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/ActionId"
           }
         },
-        "merge_state": {
-          "$ref": "#/$defs/MergeStateName"
-        },
         "failed_attempts": {
           "type": "integer",
           "minimum": 0,
           "description": "Unsuccessful attempts counted against step_attempts"
-        },
-        "head_commit": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/CommitSha"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       }
     },
@@ -1524,8 +1124,7 @@ export const CONTRACT_SCHEMA = {
       "required": [
         "run_id",
         "status",
-        "result_md",
-        "branches"
+        "result_md"
       ],
       "properties": {
         "run_id": {
@@ -1539,14 +1138,7 @@ export const CONTRACT_SCHEMA = {
             "string",
             "null"
           ],
-          "description": "result.md of the last closed synthesis; null before any stage closed"
-        },
-        "branches": {
-          "type": "array",
-          "description": "Branches the last stage delivered, one per changed repository in `workspaces` order; empty when none (MR7).",
-          "items": {
-            "$ref": "#/$defs/BranchDelivered"
-          }
+          "description": "Result of the last closed stage: the result.md of its synthesis, or, for a run FAILED with STEP_BLOCKED, the\nreport (result_md) of the BLOCKED attempt (NG11). Null before any stage closed with a result.\n"
         }
       }
     },
@@ -1590,6 +1182,15 @@ export const CONTRACT_SCHEMA = {
         }
       }
     },
+    "request_releaseRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/ReleaseReason"
+        }
+      }
+    },
     "request_updateSettings": {
       "$ref": "#/$defs/SettingsUpdate"
     },
@@ -1605,44 +1206,32 @@ export const CONTRACT_SCHEMA = {
         }
       }
     },
-    "request_recordIntent": {
-      "$ref": "#/$defs/IntentRequest"
-    },
-    "request_recordPendingMerge": {
+    "request_getRunStatuses": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "step_id",
-        "head",
-        "base"
+        "run_ids"
       ],
       "properties": {
-        "step_id": {
-          "$ref": "#/$defs/StepKey"
-        },
-        "head": {
-          "$ref": "#/$defs/CommitSha"
-        },
-        "base": {
-          "$ref": "#/$defs/CommitSha"
+        "run_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          }
         }
       }
     },
-    "request_recordMerged": {
-      "$ref": "#/$defs/MergeRef"
-    },
-    "request_adoptMerge": {
-      "$ref": "#/$defs/MergeRef"
-    },
-    "request_recordConflict": {
+    "request_releaseAttempt": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "step_id"
+        "reason"
       ],
       "properties": {
-        "step_id": {
-          "$ref": "#/$defs/StepKey"
+        "reason": {
+          "$ref": "#/$defs/ReleaseReason"
         }
       }
     },

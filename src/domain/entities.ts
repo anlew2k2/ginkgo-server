@@ -1,18 +1,6 @@
 // Records as the repositories return them. Timestamps are Date values from database time.
 import type { LimitsInput, UsageInput } from "./requests.ts";
-import type {
-  AttemptKind,
-  AttemptStatus,
-  FailureCause,
-  MergeStateName,
-  Priority,
-  RunReason,
-  RunStatus,
-  StageStatus,
-  StepSource,
-  StepStatus,
-  StepType,
-} from "./vocabulary.ts";
+import type { AttemptStatus, FailureCause, Priority, ReleasedBy, RunReason, RunStatus, StageStatus, StepSource, StepStatus, StepType } from "./vocabulary.ts";
 
 export interface UserRecord {
   user_id: string;
@@ -42,40 +30,6 @@ export interface TaskRecord {
   updated_at: Date;
 }
 
-export interface WorkspaceRecord {
-  repository: string;
-  base_branch: string;
-  base_commit: string;
-  integration_branch: string;
-}
-
-/** The latest integration-branch intent of a run without workspaces: the whole set (G1, MR3). */
-export interface IntentRecord {
-  step_id: string;
-  recorded_at: string;
-  workspaces: WorkspaceRecord[];
-}
-
-export interface PendingMergeRecord {
-  step_id: string;
-  head: string;
-  base: string;
-}
-
-/** One repository of a run (MR1, MR10), a `run_workspaces` row. */
-export interface RunWorkspaceRecord extends WorkspaceRecord {
-  position: number;
-  integration_head: string;
-  pending_merge: PendingMergeRecord | null;
-  delivered_commit: string | null;
-}
-
-export interface BranchRecord {
-  repository: string;
-  branch: string;
-  commit: string;
-}
-
 export interface RunRecord {
   run_id: string;
   task_id: string;
@@ -87,8 +41,10 @@ export interface RunRecord {
   stage_count: number;
   limits: LimitsInput;
   replans_used: number;
-  merge_failures: number;
-  intent: IntentRecord | null;
+  /** The worker holding the run (NG1, NG8); null until a claim and after a release (NG4, NG9). */
+  worker_id: string | null;
+  /** End of the hold (NG9); meaningful only while `worker_id` is set. */
+  hold_expires_at: Date | null;
   started_at: Date;
   finished_at: Date | null;
 }
@@ -111,26 +67,16 @@ export interface StepRecord {
   source: StepSource;
   instruction_step_id: string | null;
   depends_on: string[];
-  writes_code: boolean;
-  /** The repository a code-writing step changes (MR4). */
-  repository: string | null;
   actions: string[];
   content: string | null;
   status: StepStatus;
   failed_attempts: number;
-  start_commit: string | null;
-  head_commit: string | null;
-  branch: string | null;
-  merge_state: MergeStateName;
-  merge_queued_at: Date | null;
-  resolves_step_id: string | null;
 }
 
 export interface AttemptRecord {
   attempt_id: string;
   run_id: string;
-  kind: AttemptKind;
-  step_id: string | null;
+  step_id: string;
   worker_id: string | null;
   worker_name: string;
   worker_version: string;
@@ -142,6 +88,9 @@ export interface AttemptRecord {
   input_refs: string[];
   failure_cause: FailureCause | null;
   failure_detail: string | null;
+  /** Who released the run when this attempt was cancelled by a release (NG4), and why. */
+  released_by: ReleasedBy | null;
+  release_reason: string | null;
   usage: UsageInput | null;
   result_md: string | null;
   request_hash: string | null;

@@ -8,8 +8,6 @@ const base: CompletionInput = {
   failure: null,
   nodes: null,
   stage_result: null,
-  workspaces: null,
-  git: null,
   usage: null,
   workflow_version: "v1.0.0",
   result_md: "",
@@ -26,53 +24,24 @@ function codeOf(fn: () => void): string | null {
 
 describe("checkCompletionShape", () => {
   it("requires failure exactly with FAILED", () => {
-    expect(codeOf(() => checkCompletionShape({ ...base, outcome: "FAILED" }, { kind: "STEP", stepType: "task" }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape({ ...base, failure: { cause: "GIT", detail: "" } }, { kind: "STEP", stepType: "task" }))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape({ ...base, outcome: "FAILED" }, "task"))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape({ ...base, failure: { cause: "HARNESS", detail: "" } }, "task"))).toBe("INVALID_REQUEST");
   });
 
   it("allows nodes only on plan or synthesis DONE and stage_result only on synthesis", () => {
-    const node = { id: "a", content: "x", depends_on: [], writes_code: false, repository: null, actions: [] };
-    expect(codeOf(() => checkCompletionShape({ ...base, nodes: [node] }, { kind: "STEP", stepType: "task" }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape({ ...base, nodes: [] }, { kind: "STEP", stepType: "plan" }))).toBeNull();
-    expect(codeOf(() => checkCompletionShape({ ...base, stage_result: "PASS" }, { kind: "STEP", stepType: "plan" }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape(base, { kind: "STEP", stepType: "synthesis" }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape({ ...base, stage_result: "PASS", nodes: [node] }, { kind: "STEP", stepType: "synthesis" }))).toBe(
-      "INVALID_REQUEST",
-    );
-    expect(codeOf(() => checkCompletionShape({ ...base, stage_result: "PASS" }, { kind: "STEP", stepType: "synthesis" }))).toBeNull();
-  });
-
-  it("limits MERGE completions", () => {
-    expect(codeOf(() => checkCompletionShape({ ...base, outcome: "NO_OP" }, { kind: "MERGE", stepType: null }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape({ ...base, stage_result: "PASS" }, { kind: "MERGE", stepType: null }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape({ ...base, workspaces: [WORKSPACE] }, { kind: "MERGE", stepType: null }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape(base, { kind: "MERGE", stepType: null }))).toBeNull();
-  });
-
-  it("allows workspaces and branches_delivered only on a synthesis, and applies the set rules", () => {
-    const synthesis = { kind: "STEP" as const, stepType: "synthesis" as const };
-    const passing = { ...base, stage_result: "PASS" as const };
-    const branch = { repository: WORKSPACE.repository, branch: "feature/x", commit: "2".repeat(40) };
-    expect(codeOf(() => checkCompletionShape({ ...base, workspaces: [WORKSPACE] }, { kind: "STEP", stepType: "task" }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkCompletionShape({ ...base, git: { head_commit: null, branches_delivered: [branch] } }, { kind: "STEP", stepType: "task" }))).toBe(
-      "INVALID_REQUEST",
-    );
-    expect(codeOf(() => checkCompletionShape({ ...passing, workspaces: [WORKSPACE, WORKSPACE] }, synthesis))).toBe("INVALID_REQUEST");
-    expect(
-      codeOf(() => checkCompletionShape({ ...passing, workspaces: [WORKSPACE], git: { head_commit: null, branches_delivered: [branch] } }, synthesis)),
-    ).toBeNull();
+    const node = { id: "a", content: "x", depends_on: [], actions: [] };
+    expect(codeOf(() => checkCompletionShape({ ...base, nodes: [node] }, "task"))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape({ ...base, nodes: [] }, "plan"))).toBeNull();
+    expect(codeOf(() => checkCompletionShape({ ...base, stage_result: "PASS" }, "plan"))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape(base, "synthesis"))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape({ ...base, stage_result: "PASS", nodes: [node] }, "synthesis"))).toBe("INVALID_REQUEST");
+    expect(codeOf(() => checkCompletionShape({ ...base, stage_result: "PASS" }, "synthesis"))).toBeNull();
   });
 });
 
 function planNode(id: string, depends_on: string[] = []) {
-  return { id, content: "c", depends_on, writes_code: false, repository: null, actions: [] };
+  return { id, content: "c", depends_on, actions: [] };
 }
-
-function writer(repository: string | null) {
-  return { ...planNode("w"), writes_code: true, repository };
-}
-
-const WORKSPACE = { repository: "git@x:a.git", base_branch: "main", base_commit: "1".repeat(40), integration_branch: "feature/x" };
 
 describe("checkNodes", () => {
   const context = {
@@ -84,7 +53,6 @@ describe("checkNodes", () => {
       { local_id: "synthesis", type: "synthesis" as const },
       { local_id: "x", type: "task" as const },
     ],
-    repositories: new Set(["git@x:a.git", "git@x:b.git"]),
   };
 
   it("rejects reserved ids, duplicates and bad dependencies with 400", () => {
@@ -104,13 +72,5 @@ describe("checkNodes", () => {
   it("rejects a collision with an existing key with 409 and accepts valid graphs", () => {
     expect(codeOf(() => checkNodes([planNode("x")], context))).toBe("INVALID_STATE");
     expect(codeOf(() => checkNodes([planNode("a", ["plan", "x", "b"]), planNode("b")], context))).toBeNull();
-  });
-
-  it("requires repository iff writes_code, naming a known repository (MR4)", () => {
-    expect(codeOf(() => checkNodes([writer(null)], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([writer("git@x:other.git")], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([{ ...planNode("r"), repository: "git@x:a.git" }], context))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([writer("git@x:a.git")], { ...context, repositories: new Set<string>() }))).toBe("INVALID_REQUEST");
-    expect(codeOf(() => checkNodes([writer("git@x:a.git"), { ...writer("git@x:b.git"), id: "v", depends_on: ["w"] }], context))).toBeNull();
   });
 });

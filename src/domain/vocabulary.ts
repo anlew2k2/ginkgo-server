@@ -20,17 +20,11 @@ export type StageStatus = (typeof STAGE_STATUSES)[number];
 export const STEP_STATUSES = ["PENDING", "READY", "RUNNING", "WAITING_FOR_HITL", "DONE", "NO_OP", "FAILED", "CANCELLED"] as const;
 export type StepStatus = (typeof STEP_STATUSES)[number];
 
-export const STEP_TYPES = ["plan", "task", "synthesis", "resolve"] as const;
+export const STEP_TYPES = ["plan", "task", "synthesis"] as const;
 export type StepType = (typeof STEP_TYPES)[number];
 
-export const STEP_SOURCES = ["DECLARED", "PLAN", "REPLAN", "RESOLVE"] as const;
+export const STEP_SOURCES = ["DECLARED", "PLAN", "REPLAN"] as const;
 export type StepSource = (typeof STEP_SOURCES)[number];
-
-export const MERGE_STATES = ["NONE", "PENDING", "MERGED", "CONFLICT", "ABANDONED"] as const;
-export type MergeStateName = (typeof MERGE_STATES)[number];
-
-export const ATTEMPT_KINDS = ["STEP", "MERGE"] as const;
-export type AttemptKind = (typeof ATTEMPT_KINDS)[number];
 
 export const ATTEMPT_STATUSES = ["RUNNING", "DONE", "NO_OP", "NEEDS_HUMAN", "FAILED", "CANCELLED", "LEASE_LOST"] as const;
 export type AttemptStatus = (typeof ATTEMPT_STATUSES)[number];
@@ -38,25 +32,23 @@ export type AttemptStatus = (typeof ATTEMPT_STATUSES)[number];
 export const OUTCOMES = ["DONE", "NO_OP", "NEEDS_HUMAN", "FAILED", "CANCELLED"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
-export const FAILURE_CAUSES = ["PROVIDER", "INVALID_OUTPUT", "TIMEOUT", "GIT", "HARNESS", "NO_ACCESS", "START_COMMIT_MISSING", "INTEGRATION_DIVERGED"] as const;
+/**
+ * Failure causes (protocol §8). `BLOCKED` is the agent's own conclusion that it cannot do the step (NG11): never
+ * retried, it fails the run at once. Every other cause counts against `step_attempts`.
+ */
+export const FAILURE_CAUSES = ["PROVIDER", "INVALID_OUTPUT", "TIMEOUT", "HARNESS", "BLOCKED"] as const;
 export type FailureCause = (typeof FAILURE_CAUSES)[number];
 
-/** Causes that count against `step_attempts` (protocol §8). */
-export const COUNTED_CAUSES: readonly FailureCause[] = ["PROVIDER", "INVALID_OUTPUT", "TIMEOUT", "GIT", "HARNESS"];
+/** Who released a run whose attempt was running (NG4). Holds also end by `lease` and `hitl` (NG9), with no attempt. */
+export const RELEASERS = ["worker", "user"] as const;
+export type ReleasedBy = (typeof RELEASERS)[number];
 
 /** Reasons stored on a run. */
-export const RUN_REASONS = [
-  "STEP_ATTEMPTS_EXHAUSTED",
-  "START_COMMIT_MISSING",
-  "INTEGRATION_DIVERGED",
-  "MERGE_FAILED",
-  "CANCELLED_BY_USER",
-  "BRANCH_DELIVERED",
-] as const;
+export const RUN_REASONS = ["STEP_ATTEMPTS_EXHAUSTED", "STEP_BLOCKED", "CANCELLED_BY_USER"] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 
-/** Reasons a task reports: the run reasons plus the derived ones. */
-export type ReasonCode = RunReason | "NO_ELIGIBLE_WORKER" | "WAITING_FOR_ANSWER";
+/** Reasons a task reports: the run reasons plus the derived one. */
+export type ReasonCode = RunReason | "WAITING_FOR_ANSWER";
 
 export const NOTIFICATION_EVENTS = ["QUESTION_OPENED", "RUN_DONE", "RUN_FAILED", "RUN_CANCELLED"] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];

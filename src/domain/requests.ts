@@ -34,28 +34,10 @@ export interface ClaimInput {
   mode: WorkerMode;
 }
 
-export interface WorkspaceInput {
-  repository: string;
-  base_branch: string;
-  base_commit: string;
-  integration_branch: string;
-}
-
-export interface MergeRefInput {
-  step_id: string;
-  head: string;
-}
-
-export interface PendingMergeInput extends MergeRefInput {
-  base: string;
-}
-
 export interface NodeInput {
   id: string;
   content: string;
   depends_on: string[];
-  writes_code: boolean;
-  repository: string | null;
   actions: string[];
 }
 
@@ -67,22 +49,19 @@ export interface UsageInput {
   cached_tokens: number;
 }
 
-export interface BranchDeliveredInput {
-  repository: string;
-  branch: string;
-  commit: string;
-}
-
 export interface CompletionInput {
   outcome: Outcome;
   failure: { cause: FailureCause; detail: string } | null;
   nodes: NodeInput[] | null;
   stage_result: "PASS" | "NO_OP" | null;
-  workspaces: WorkspaceInput[] | null;
-  git: { head_commit: string | null; branches_delivered: BranchDeliveredInput[] | null } | null;
   usage: UsageInput | null;
   workflow_version: string;
   result_md: string;
+}
+
+/** Body of a release (NG4): the worker's reason is required, the user's optional. */
+export interface ReleaseInput {
+  reason: string | null;
 }
 
 export interface TaskListQuery {

@@ -1,18 +1,20 @@
-// Run operations of a user (O3, O10, O11): start, cancel, history and result.
+// Run operations of a user (O3, O10, O11, NG4): start, cancel, release, history and result.
 import { DEFAULT_LIMITS } from "../config/defaults.ts";
 import { ApiError, invalidState, notFound } from "../domain/errors.ts";
-import type { BranchRecord, RunRecord, RunWorkspaceRecord } from "../domain/entities.ts";
-import { isActiveRun, type RunStatus } from "../domain/vocabulary.ts";
-import { listAttemptsOfRun } from "../repositories/attempts.ts";
+import type { ReleaseInput } from "../domain/requests.ts";
+import type { RunRecord } from "../domain/entities.ts";
+import { isActiveRun, isTerminalRun, type RunStatus } from "../domain/vocabulary.ts";
+import { listAttemptsOfRun, lockRunningAttemptOfRun } from "../repositories/attempts.ts";
 import type { Db } from "../repositories/db.ts";
-import { abandonPendingMerges, cancelOpenSteps, listStages, listSteps } from "../repositories/graph.ts";
+import { cancelOpenSteps, listStages, listSteps } from "../repositories/graph.ts";
+import { workerNames } from "../repositories/identity.ts";
 import { closeOpenQuestions, openQuestionsOfRun } from "../repositories/questions.ts";
 import { findActiveRunOfTask, findRunOfUser, insertRun, listRunsOfTask, lockRun, setRunStatus } from "../repositories/runs.ts";
 import { ensureSettings } from "../repositories/settings.ts";
-import { listRunWorkspaces, listWorkspacesOfRuns } from "../repositories/workspaces.ts";
 import { findTask, lockTask } from "../repositories/tasks.ts";
 import type { HandlerDeps, UserCaller } from "./context.ts";
 import { expireLapsed } from "./engine/expiry.ts";
+import { releaseHeldRun } from "./engine/release.ts";
 import { openStage, settleRun } from "./engine/runState.ts";
 import { ok, transact } from "./transaction.ts";
 import { runBody, runDetailBody, type RunBody, type RunDetailBody } from "./views.ts";
@@ -26,10 +28,21 @@ async function ownedTask(db: Db, user: UserCaller, taskId: string): Promise<void
   if (task === null || task.user_id !== user.userId) throw notFound("task");
 }
 
+/** Run bodies with their worker names, in the order given. */
+async function runBodies(db: Db, runs: readonly RunRecord[]): Promise<RunBody[]> {
+  const names = await workerNames(
+    db,
+    runs.flatMap((run) => (run.worker_id === null ? [] : [run.worker_id])),
+  );
+  return runs.map((run) => runBody(run, run.worker_id === null ? null : (names.get(run.worker_id) ?? null)));
+}
+
 async function lockedRunBody(db: Db, runId: string): Promise<RunBody> {
   const run = await lockRun(db, runId);
   if (run === null) throw notFound("run");
-  return runBody(run, await listRunWorkspaces(db, runId));
+  const [body] = await runBodies(db, [run]);
+  if (body === undefined) throw notFound("run");
+  return body;
 }
 
 /** POST /tasks/{id}/start: a new run from scratch, pinned to the workflow's current version (O10, WF5). */
@@ -80,7 +93,6 @@ export async function cancelTask(deps: HandlerDeps, user: UserCaller, taskId: st
     await setRunStatus(tx, run.run_id, "CANCELLING", "CANCELLED_BY_USER");
     await cancelOpenSteps(tx, run.run_id, true);
     await closeOpenQuestions(tx, run.run_id);
-    await abandonPendingMerges(tx, run.run_id);
     await settleRun(tx, run.run_id, effects);
     return ok(await lockedRunBody(tx, run.run_id));
   });
@@ -89,12 +101,7 @@ export async function cancelTask(deps: HandlerDeps, user: UserCaller, taskId: st
 export async function listRuns(deps: HandlerDeps, user: UserCaller, taskId: string): Promise<{ runs: RunBody[] }> {
   await ownedTask(deps.sql, user, taskId);
   await expireLapsed(deps, { taskId });
-  const runs = await listRunsOfTask(deps.sql, taskId);
-  const workspaces = await listWorkspacesOfRuns(
-    deps.sql,
-    runs.map((run) => run.run_id),
-  );
-  return { runs: runs.map((run) => runBody(run, workspaces.get(run.run_id) ?? [])) };
+  return { runs: await runBodies(deps.sql, await listRunsOfTask(deps.sql, taskId)) };
 }
 
 async function ownedRun(deps: HandlerDeps, user: UserCaller, runId: string): Promise<RunRecord> {
@@ -108,33 +115,46 @@ async function ownedRun(deps: HandlerDeps, user: UserCaller, runId: string): Pro
 
 export async function getRun(deps: HandlerDeps, user: UserCaller, runId: string): Promise<RunDetailBody> {
   const run = await ownedRun(deps, user, runId);
-  const [workspaces, stages, steps, attempts, questions] = await Promise.all([
-    listRunWorkspaces(deps.sql, runId),
+  const [names, stages, steps, attempts, questions] = await Promise.all([
+    workerNames(deps.sql, run.worker_id === null ? [] : [run.worker_id]),
     listStages(deps.sql, runId),
     listSteps(deps.sql, runId),
     listAttemptsOfRun(deps.sql, runId),
     openQuestionsOfRun(deps.sql, runId),
   ]);
-  return runDetailBody(run, workspaces, stages, steps, attempts, questions);
+  const workerName = run.worker_id === null ? null : (names.get(run.worker_id) ?? null);
+  return runDetailBody(run, workerName, stages, steps, attempts, questions);
 }
 
 export interface RunResultBody {
   run_id: string;
   status: RunStatus;
   result_md: string | null;
-  branches: BranchRecord[];
-}
-
-/** MR7: one delivered branch per repository with a delivered commit, in `position` order. */
-function deliveredBranches(workspaces: readonly RunWorkspaceRecord[]): BranchRecord[] {
-  return workspaces.flatMap((workspace) =>
-    workspace.delivered_commit === null ? [] : [{ repository: workspace.repository, branch: workspace.integration_branch, commit: workspace.delivered_commit }],
-  );
 }
 
 export async function getRunResult(deps: HandlerDeps, user: UserCaller, runId: string): Promise<RunResultBody> {
   const run = await ownedRun(deps, user, runId);
-  const closed = (await listStages(deps.sql, runId)).filter((stage) => stage.status === "PASS" || stage.status === "NO_OP");
-  const branches = deliveredBranches(await listRunWorkspaces(deps.sql, runId));
-  return { run_id: run.run_id, status: run.status, result_md: closed.at(-1)?.result_md ?? null, branches };
+  // The last closed stage's result; a stage FAILED by a BLOCKED attempt holds that attempt's report (NG11).
+  const withResult = (await listStages(deps.sql, runId)).filter(
+    (stage) => stage.status === "PASS" || stage.status === "NO_OP" || (stage.status === "FAILED" && stage.result_md !== null),
+  );
+  return { run_id: run.run_id, status: run.status, result_md: withResult.at(-1)?.result_md ?? null };
+}
+
+/**
+ * POST /runs/{id}/release (NG4): the user returns a non-terminal run to the pool, typically when its worker is gone.
+ * A running attempt becomes CANCELLED (not counted), so that worker's next heartbeat or complete answers 409
+ * LEASE_LOST. A run that no worker holds and that runs nothing is returned unchanged.
+ */
+export async function releaseRun(deps: HandlerDeps, user: UserCaller, runId: string, input: ReleaseInput): Promise<RunBody> {
+  await ownedRun(deps, user, runId);
+  return transact(deps, "release", async (tx, effects) => {
+    const run = await lockRun(tx, runId);
+    if (run === null) throw notFound("run");
+    if (isTerminalRun(run.status)) throw invalidState("the run has already ended");
+    const running = await lockRunningAttemptOfRun(tx, runId);
+    if (run.worker_id === null && running === null) return ok(await lockedRunBody(tx, runId));
+    await releaseHeldRun(tx, run, running, input.reason === null ? { by: "user" } : { by: "user", reason: input.reason }, effects);
+    return ok(await lockedRunBody(tx, runId));
+  });
 }

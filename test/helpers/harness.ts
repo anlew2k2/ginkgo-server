@@ -48,7 +48,13 @@ export async function createHarness(options?: HarnessOptions): Promise<Harness> 
   const site = await serveFixtureSite();
   const background: Promise<void>[] = [];
   const app = createApp({
-    config: { databaseUrl: db.url, workflowsUrl: site.url, serverCommit: "test-commit", mcpAllowedOrigins: options?.allowedOrigins ?? [] },
+    config: {
+      databaseUrl: db.url,
+      workflowsUrl: site.url,
+      workflowsPublicUrl: site.url,
+      serverCommit: "test-commit",
+      mcpAllowedOrigins: options?.allowedOrigins ?? [],
+    },
     sql: db.sql,
     catalog: createWorkflowCatalog({ baseUrl: site.url, ttlMs: options?.registryTtlMs, now: options?.now }),
     background: (work) => {

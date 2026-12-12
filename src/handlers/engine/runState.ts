@@ -1,13 +1,14 @@
-// Run-level state transitions shared by every mutation (protocol §3, §6, §7, §9). Callers hold the run lock.
+// Run-level state transitions shared by every mutation (protocol §3, §6, §9). Callers hold the run lock.
 import type { RunRecord } from "../../domain/entities.ts";
 import { readySteps } from "../../domain/readiness.ts";
 import type { RunReason } from "../../domain/vocabulary.ts";
 import { findStage, type WorkflowIndex } from "../../domain/workflow.ts";
-import { countRunningAttempts, hasRunningMerge } from "../../repositories/attempts.ts";
+import { countRunningAttempts } from "../../repositories/attempts.ts";
 import type { Db } from "../../repositories/db.ts";
-import { abandonPendingMerges, cancelOpenSteps, insertStage, insertSteps, listSteps, setStepStatus, stopRunningStage } from "../../repositories/graph.ts";
+import { cancelOpenSteps, insertStage, insertSteps, listSteps, setStepStatus, stopRunningStage } from "../../repositories/graph.ts";
 import { closeOpenQuestions, openQuestionsOfRun } from "../../repositories/questions.ts";
-import { lockRun, reserveOrdinals, setRunStatus } from "../../repositories/runs.ts";
+import { workerNames } from "../../repositories/identity.ts";
+import { insertEvent, lockRun, reserveOrdinals, setRunStatus, setRunWorker } from "../../repositories/runs.ts";
 import { findWorkflowVersion } from "../../repositories/workflowVersions.ts";
 import type { Effects } from "../context.ts";
 import { queueNotification } from "../notifications.ts";
@@ -35,28 +36,26 @@ export async function openStage(tx: Db, runId: string, index: WorkflowIndex, sta
       source: "DECLARED",
       instruction_step_id: step.id,
       depends_on: step.depends_on.map((dependency) => `${stage.id}.${dependency}`),
-      writes_code: step.writes_code,
-      repository: null,
       actions: step.actions,
       content: null,
-      resolves_step_id: null,
     })),
   );
 }
 
-/** Fails the run: unfinished steps CANCELLED, RUNNING stage FAILED, pending merges ABANDONED, questions closed. */
-export async function failRun(tx: Db, run: RunRecord, reason: RunReason, effects: Effects): Promise<void> {
+/**
+ * Fails the run: unfinished steps CANCELLED, RUNNING stage FAILED (with `stageResultMd` as its result, the report of
+ * a BLOCKED attempt), questions closed.
+ */
+export async function failRun(tx: Db, run: RunRecord, reason: RunReason, effects: Effects, stageResultMd: string | null = null): Promise<void> {
   await setRunStatus(tx, run.run_id, "FAILED", reason);
   await cancelOpenSteps(tx, run.run_id, false);
-  await stopRunningStage(tx, run.run_id, "FAILED");
-  await abandonPendingMerges(tx, run.run_id);
+  await stopRunningStage(tx, run.run_id, "FAILED", stageResultMd);
   await closeOpenQuestions(tx, run.run_id);
   await queueNotification(tx, effects, { kind: "RUN_FAILED", runId: run.run_id, taskId: run.task_id, detail: `Run failed (${reason})` });
 }
 
 export async function finishRunDone(tx: Db, run: RunRecord, effects: Effects): Promise<void> {
   await setRunStatus(tx, run.run_id, "DONE");
-  await abandonPendingMerges(tx, run.run_id);
   await closeOpenQuestions(tx, run.run_id);
   await queueNotification(tx, effects, { kind: "RUN_DONE", runId: run.run_id, taskId: run.task_id, detail: "Run done" });
 }
@@ -78,14 +77,28 @@ export async function applyReadiness(tx: Db, runId: string): Promise<void> {
   await setStepStatus(tx, runId, readySteps(steps, runningStage), "READY");
 }
 
-/** Run status refresh (protocol §3): WAITING_FOR_HITL when nothing can move and a question is open. */
+/**
+ * Ends the hold of a run without a running attempt (NG9): the run goes back to the pool and RUN_RELEASED records why
+ * (`lease`: the hold expired; `hitl`: the run waits for an answer).
+ */
+export async function dropHolder(tx: Db, run: RunRecord, by: "lease" | "hitl"): Promise<void> {
+  if (run.worker_id === null) return;
+  const names = await workerNames(tx, [run.worker_id]);
+  await setRunWorker(tx, run.run_id, null);
+  await insertEvent(tx, run.run_id, "RUN_RELEASED", { by, worker_name: names.get(run.worker_id) ?? "" });
+}
+
+/**
+ * Run status refresh (protocol §3): WAITING_FOR_HITL when nothing can move and a question is open. A waiting run
+ * loses its holder at once (NG9), so any free worker may continue it after the answer.
+ */
 async function refreshStatus(tx: Db, run: RunRecord): Promise<void> {
   const steps = await listSteps(tx, run.run_id);
-  const busy =
-    steps.some((step) => step.status === "READY" || step.status === "RUNNING" || step.merge_state === "PENDING") || (await hasRunningMerge(tx, run.run_id));
+  const busy = steps.some((step) => step.status === "READY" || step.status === "RUNNING");
   const waiting = !busy && (await openQuestionsOfRun(tx, run.run_id)).length > 0;
   const next = waiting ? "WAITING_FOR_HITL" : "RUNNING";
   if (next !== run.status) await setRunStatus(tx, run.run_id, next);
+  if (next === "WAITING_FOR_HITL") await dropHolder(tx, run, "hitl");
 }
 
 /**

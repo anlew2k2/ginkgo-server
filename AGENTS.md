@@ -15,7 +15,8 @@ Contract (fixed, owned by the orchestrator, do not edit): `docs/openapi.yaml`, `
 | All tests | `pnpm test` (unit + integration; needs PostgreSQL, see below) |
 | Unit tests | `pnpm test:unit` (`src/**/*.test.ts`, no database) |
 | Migrate | `pnpm migrate` (needs `DATABASE_URL`) |
-| Dev server | `pnpm dev` (needs `DATABASE_URL`, `GINKGO_WORKFLOWS_URL`; `PORT` defaults to 3000) |
+| Dev server | `pnpm dev` (needs `DATABASE_URL`, `GINKGO_WORKFLOWS_URL`; `PORT` defaults to 3000; loads `.env`) |
+| Deploy | `cp .env.example .env`, then `docker compose --profile local up -d --build` (local workflows from `../ginkgo-workflows`) or `docker compose up -d --build` (workflows from GitHub Pages); the `migrate` service migrates on every `up` |
 | Build | `pnpm build` (`tsc` to `dist/`, relative `.ts` imports rewritten to `.js`) |
 | Regenerate request schemas | `pnpm gen:schemas` after the contract changes (`pnpm check:schemas` fails on drift) |
 
@@ -30,12 +31,11 @@ Layers point downward only; `scripts/check-imports.ts` enforces directions and t
 
 | Path | Owns | May import |
 | --- | --- | --- |
-| `api/index.ts` | Vercel entry (`export default { fetch }`) | `src/app.ts`, config |
-| `src/app.ts`, `src/dev.ts` | Composition root and the local `node:http` server | everything |
+| `src/app.ts`, `src/dev.ts` | Composition root and the `node:http` server (the entry of `pnpm dev`, `pnpm start` and the docker image) | everything |
 | `src/transports/rest/` | Routes, body cap (413), auth headers, HTTP mapping | contract, handlers, domain, lib |
 | `src/transports/mcp/` | MCP tools (`@modelcontextprotocol/server` v2, `createMcpHandler`, stateless), Origin check | contract, handlers, domain, lib |
 | `src/transports/contract/` | Request validation with the contract's JSON Schemas (ajv 2020), typed decoders, error responses | domain, lib |
-| `src/handlers/` | Business operations shared by both transports; `handlers/engine/` holds claim, complete, merge loop, heartbeat, intents, inputs, lease expiry and run-state transitions | repositories, config, domain, lib |
+| `src/handlers/` | Business operations shared by both transports; `handlers/engine/` holds claim (run holding, one step per run), complete, release, heartbeat, inputs, lease expiry and run-state transitions | repositories, config, domain, lib |
 | `src/repositories/` | The only SQL; row decoders (`rows.ts`), migrations runner | config, domain, lib |
 | `src/config/` | Environment, operational constants, settings defaults | domain, lib |
 | `src/domain/` | Vocabulary, errors, workflow formats and hash, readiness, inputs rendering, completion shape rules | lib |
@@ -49,10 +49,14 @@ Layers point downward only; `scripts/check-imports.ts` enforces directions and t
   `src/lib/decode.ts` or the contract decoders. Wrap errors with `{ cause }`. Never log tokens or request bodies.
 - Files at most 512 lines. Pin exact dependency versions.
 - Transactions: only transaction-scoped locks and settings. Every run mutation locks the run row first
-  (`lockRun`), then steps and attempts. Claims pick runs with `FOR UPDATE SKIP LOCKED`, so plain reads must not
-  lock run rows (input reads check the lease lock-free and lock only to expire a lapsed one). No transaction waits on
+  (`lockRun`), then steps and attempts. Claims lock the worker row first (one claim per worker at a time), then pick
+  runs with `FOR UPDATE SKIP LOCKED`, so plain reads must not lock run rows (input reads check the lease lock-free and lock only to expire a lapsed one). No transaction waits on
   network I/O: the workflow site is read before the transaction, webhooks after commit (`handlers/notifications.ts`).
-- Use database time (`clock_timestamp()`) for leases. Lease expiry is lazy (claim, attempt endpoints, reads).
+- Use database time (`clock_timestamp()`) for leases. Lease and hold expiry are lazy (claim, attempt endpoints, reads).
+- The server does no Git work and stores no repository, branch or commit (NG2). A worker may hold many runs
+  (`runs.worker_id`, a 1-hour hold renewed by its claim, heartbeat and complete, NG8, NG9) but runs at most two
+  attempts at once (checked at claim, after locking the worker row); a run has at most one RUNNING attempt (NG3,
+  unique index).
 - Errors that must still commit (a lapsed lease answers 409 after recording `LEASE_LOST`) go through
   `handlers/transaction.ts` (`committedError`); anything thrown rolls the transaction back.
 - `transitions` rows are written by triggers; `inTransaction(sql, cause, fn)` records the cause.

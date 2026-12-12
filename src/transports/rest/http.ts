@@ -39,6 +39,16 @@ export async function readBodyText(request: Request): Promise<string> {
 export async function readJsonBody(request: Request): Promise<unknown> {
   const text = await readBodyText(request);
   if (text.trim().length === 0) throw invalidRequest("a JSON request body is required");
+  return parseJson(text);
+}
+
+/** Parses an optional JSON body; an empty body reads as `{}`. */
+export async function readOptionalJsonBody(request: Request): Promise<unknown> {
+  const text = await readBodyText(request);
+  return text.trim().length === 0 ? {} : parseJson(text);
+}
+
+function parseJson(text: string): unknown {
   try {
     const parsed: unknown = JSON.parse(text);
     return parsed;

@@ -20,7 +20,7 @@ describe("full run: plan, nodes, synthesis, next stage, DONE", () => {
 
     const plan = await claimStep(h, a.worker.token, "intake.plan");
     expect(plan.inputs.map((input: { ref: string }) => input.ref)).toEqual(["task", "transcript", "attempts"]);
-    expect(plan.limits).toEqual({ max_plan_steps: 50, replans_left: 5, step_timeout_minutes: 90 });
+    expect(plan.limits).toEqual({ max_plan_steps: 50, replans_left: 20, step_timeout_minutes: 90 });
     await done(h, a.worker.token, plan.attempt_id, {
       nodes: [
         { id: "a", content: "do a" },
@@ -80,11 +80,12 @@ describe("full run: plan, nodes, synthesis, next stage, DONE", () => {
     expect(await claim(h, a.worker.token)).toBeNull();
     detail = await runDetail(h, a.user.token, runId);
     expect(detail.status).toBe("DONE");
+    expect(detail.worker).toEqual({ name: "alice-worker" });
     expect(detail.stages.map((stage: { status: string }) => stage.status)).toEqual(["PASS", "NO_OP", "PASS"]);
     const task = await h.call("GET", `/tasks/${taskId}`, { token: a.user.token });
     expect(task.body).toMatchObject({ status: "DONE", reason: null, latest_run_id: runId, open_questions: [] });
     const result = await h.call("GET", `/runs/${runId}/result`, { token: a.user.token });
-    expect(result.body).toEqual({ run_id: runId, status: "DONE", result_md: "final result", branches: [] });
+    expect(result.body).toEqual({ run_id: runId, status: "DONE", result_md: "final result" });
     const again = await h.call("POST", `/tasks/${taskId}/start`, { token: a.user.token });
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe("INVALID_STATE");

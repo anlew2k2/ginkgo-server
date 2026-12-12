@@ -1,4 +1,4 @@
-// Composition root: one web-standard fetch handler for /api/v1/* and /mcp, shared by Vercel and local dev.
+// Composition root: one web-standard fetch handler for /api/v1/* and /mcp, served by src/dev.ts.
 import { WEBHOOK_TIMEOUT_MS } from "./config/defaults.ts";
 import type { ServerConfig } from "./config/env.ts";
 import { notFound } from "./domain/errors.ts";
@@ -17,7 +17,7 @@ export interface AppOptions {
   sql?: Sql;
   /** Outbound fetch for the workflow site and webhooks. */
   fetch?: typeof fetch;
-  /** Keeps post-response work alive (Vercel `waitUntil`); defaults to fire-and-forget. */
+  /** Runs post-response work (webhooks); defaults to in-process fire-and-forget that logs failures. */
   background?: (work: Promise<void>) => void;
   catalog?: WorkflowCatalog;
 }
@@ -30,6 +30,11 @@ export interface App {
 
 const REST_PREFIX = "/api/v1";
 
+/** In-process fire-and-forget: the work continues after the response; a failure is logged, never thrown. */
+function runInBackground(work: Promise<void>): void {
+  work.catch((error: unknown) => console.error(`background work failed: ${error instanceof Error ? error.message : "unknown error"}`));
+}
+
 export function createApp(options: AppOptions): App {
   const ownsPool = options.sql === undefined;
   const sql = options.sql ?? createPool(options.config.databaseUrl);
@@ -37,10 +42,10 @@ export function createApp(options: AppOptions): App {
   const deps: HandlerDeps = {
     sql,
     catalog: options.catalog ?? createWorkflowCatalog({ baseUrl: options.config.workflowsUrl, fetch: fetchImpl }),
-    workflowsUrl: options.config.workflowsUrl,
+    workflowsUrl: options.config.workflowsPublicUrl,
     serverCommit: options.config.serverCommit,
     sendWebhook: createWebhookSender(fetchImpl, WEBHOOK_TIMEOUT_MS),
-    background: options.background ?? ((work) => void work),
+    background: options.background ?? runInBackground,
   };
   const schemaGuard = createSchemaGuard(sql);
   const mcp = createMcpRoute(deps, { allowedOrigins: options.config.mcpAllowedOrigins, beforeDb: schemaGuard });

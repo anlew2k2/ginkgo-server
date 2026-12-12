@@ -1,7 +1,7 @@
 // Published workflow formats (docs/protocol.md §1): registry, versions.lock, version index.yaml, the version
 // file set and its hash, and the README description. Decoders take already-parsed YAML values.
 import { createHash } from "node:crypto";
-import { asArray, asBoolean, asRecord, asString, DecodeError, type UnknownRecord } from "../lib/decode.ts";
+import { asArray, asRecord, asString, DecodeError, type UnknownRecord } from "../lib/decode.ts";
 import { nodesOnCycles } from "../lib/toposort.ts";
 
 export const SLUG_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -23,7 +23,6 @@ export interface DeclaredStep {
   type: DeclaredStepType;
   instruction: string;
   depends_on: string[];
-  writes_code: boolean;
   actions: string[];
 }
 
@@ -89,22 +88,19 @@ export function decodeRegistry(value: unknown): RegistryEntry[] {
 
 function decodeStep(value: unknown, path: string): DeclaredStep {
   const step = asRecord(value, path);
-  onlyKeys(step, ["id", "type", "instruction", "depends_on", "writes_code", "actions"], path);
+  // `writes_code` (API 2.0) is not a key any more (NG6): an index that still has it is a structure error.
+  onlyKeys(step, ["id", "type", "instruction", "depends_on", "actions"], path);
   const typeText = asString(step["type"], `${path}.type`);
   if (typeText !== "plan" && typeText !== "task" && typeText !== "synthesis") {
     throw new DecodeError(`${path}.type: unexpected ${JSON.stringify(typeText)}`);
   }
   const dependsOn = idList(step["depends_on"], STEP_ID_PATTERN, `${path}.depends_on`);
-  const writesCode = step["writes_code"] === undefined ? false : asBoolean(step["writes_code"], `${path}.writes_code`);
-  if (typeText !== "task" && (dependsOn.length > 0 || writesCode)) {
-    throw new DecodeError(`${path}: depends_on and writes_code are for task steps only`);
-  }
+  if (typeText !== "task" && dependsOn.length > 0) throw new DecodeError(`${path}: depends_on is for task steps only`);
   return {
     id: matching(step["id"], STEP_ID_PATTERN, `${path}.id`),
     type: typeText,
     instruction: instructionPath(step["instruction"], `${path}.instruction`),
     depends_on: dependsOn,
-    writes_code: writesCode,
     actions: idList(step["actions"], ACTION_ID_PATTERN, `${path}.actions`),
   };
 }

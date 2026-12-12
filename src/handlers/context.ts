@@ -13,11 +13,12 @@ export interface WebhookPayload {
 export interface HandlerDeps {
   sql: Sql;
   catalog: WorkflowCatalog;
+  /** Workflow site URL given to workers in GET /meta (GINKGO_WORKFLOWS_PUBLIC_URL, else GINKGO_WORKFLOWS_URL). */
   workflowsUrl: string;
   serverCommit: string;
   /** POSTs one webhook; rejects on failure or timeout. */
   sendWebhook: (url: string, payload: WebhookPayload) => Promise<void>;
-  /** Keeps work alive after the response (Vercel `waitUntil`); must never throw. */
+  /** Runs work after the response, in process (fire-and-forget); must never throw. */
   background: (work: Promise<void>) => void;
 }
 

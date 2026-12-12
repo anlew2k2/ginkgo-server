@@ -2,7 +2,7 @@
 import type { QuestionRecord, TaskRecord } from "../domain/entities.ts";
 import type { Priority, RunReason, RunStatus, TaskStatus } from "../domain/vocabulary.ts";
 import { RUN_REASONS, RUN_STATUSES, TASK_STATUSES } from "../domain/vocabulary.ts";
-import { asBoolean, asNullableOneOf, asNullableString, asOneOf, asString } from "../lib/decode.ts";
+import { asNullableOneOf, asNullableString, asOneOf, asString } from "../lib/decode.ts";
 import type { Db, DbRow } from "./db.ts";
 import { decodeQuestion, decodeTask } from "./rows.ts";
 
@@ -12,7 +12,6 @@ export interface TaskView {
   latest_run_id: string | null;
   run_status: RunStatus | null;
   run_reason: RunReason | null;
-  no_eligible_worker: boolean;
   /** Keyset position: microseconds since the epoch of `created_at`. */
   created_us: string;
 }
@@ -63,7 +62,6 @@ function decodeView(row: DbRow): TaskView {
     latest_run_id: asNullableString(row["latest_run_id"], "task.latest_run_id"),
     run_status: asNullableOneOf(row["run_status"], RUN_STATUSES, "task.run_status"),
     run_reason: asNullableOneOf(row["run_reason"], RUN_REASONS, "task.run_reason"),
-    no_eligible_worker: row["no_eligible_worker"] === null ? false : asBoolean(row["no_eligible_worker"], "task.no_eligible_worker"),
     created_us: asString(row["created_us"], "task.created_us"),
   };
 }
@@ -82,19 +80,12 @@ export async function listTaskViews(db: Db, query: TaskViewQuery): Promise<TaskV
   const afterId = query.after?.taskId ?? null;
   const rows = await db<DbRow[]>`
     with base as (
-      select t.*, r.run_id as latest_run_id, r.status as run_status, r.reason as run_reason, r.no_eligible_worker,
+      select t.*, r.run_id as latest_run_id, r.status as run_status, r.reason as run_reason,
         case when r.run_id is null then 'TODO' when r.status = 'RUNNING' then 'IN_PROGRESS' else r.status end as derived_status,
         ((extract(epoch from t.created_at) * 1000000)::bigint)::text as created_us
       from tasks t
       left join lateral (
-        select x.run_id, x.status, x.reason,
-          (x.status = 'RUNNING'
-            and (exists (select 1 from steps s where s.run_id = x.run_id and s.status = 'READY')
-              or (exists (select 1 from steps s where s.run_id = x.run_id and s.merge_state = 'PENDING')
-                and not exists (select 1 from attempts a where a.run_id = x.run_id and a.kind = 'MERGE' and a.status = 'RUNNING')))
-            and exists (select 1 from run_worker_exclusions e where e.run_id = x.run_id)
-            and not exists (select 1 from workers w where not exists (
-              select 1 from run_worker_exclusions e where e.run_id = x.run_id and e.worker_id = w.worker_id))) as no_eligible_worker
+        select x.run_id, x.status, x.reason
         from runs x where x.task_id = t.task_id order by x.started_at desc, x.run_id desc limit 1
       ) r on true
       where t.user_id = ${query.userId}

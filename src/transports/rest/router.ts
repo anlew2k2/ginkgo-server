@@ -6,27 +6,27 @@ import { authenticateUser, authenticateWorker } from "../../handlers/auth.ts";
 import type { HandlerDeps, UserCaller, WorkerCaller } from "../../handlers/context.ts";
 import { claimWork } from "../../handlers/engine/claim.ts";
 import { completeAttempt } from "../../handlers/engine/complete.ts";
-import { heartbeat, recordIntent } from "../../handlers/engine/heartbeat.ts";
+import { heartbeat } from "../../handlers/engine/heartbeat.ts";
 import { readInput } from "../../handlers/engine/inputs.ts";
-import { adoptMerge, recordConflict, recordMerged, recordPendingMerge } from "../../handlers/engine/merge.ts";
-import { cancelTask, getRun, getRunResult, listRuns, startTask } from "../../handlers/runs.ts";
+import { releaseAttempt } from "../../handlers/engine/release.ts";
+import { runStatuses } from "../../handlers/engine/runStatuses.ts";
+import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
 import { createTask, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import {
   decodeAnswers,
   decodeClaim,
   decodeCompletion,
-  decodeConflict,
-  decodeIntent,
-  decodeMergeRef,
-  decodePendingMerge,
+  decodeRunStatuses,
   decodeSettingsUpdate,
   decodeTaskCreate,
   decodeTaskUpdate,
+  decodeUserRelease,
+  decodeWorkerRelease,
 } from "../contract/requests.ts";
 import { validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
-import { markdown, noContent, readJsonBody } from "./http.ts";
+import { markdown, noContent, readJsonBody, readOptionalJsonBody } from "./http.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -108,6 +108,11 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: /^\/tasks\/([^/]+)\/runs$/, run: user(async ({ deps, id }, caller) => json(200, await listRuns(deps, caller, id))) },
   { method: "GET", pattern: /^\/runs\/([^/]+)$/, run: user(async ({ deps, id }, caller) => json(200, await getRun(deps, caller, id))) },
   { method: "GET", pattern: /^\/runs\/([^/]+)\/result$/, run: user(async ({ deps, id }, caller) => json(200, await getRunResult(deps, caller, id))) },
+  {
+    method: "POST",
+    pattern: /^\/runs\/([^/]+)\/release$/,
+    run: user(async ({ deps, request, id }, caller) => json(200, await releaseRun(deps, caller, id, decodeUserRelease(await readOptionalJsonBody(request))))),
+  },
   { method: "GET", pattern: /^\/settings$/, run: user(async ({ deps }, caller) => json(200, await getSettings(deps, caller))) },
   {
     method: "PUT",
@@ -123,6 +128,11 @@ const ROUTES: Route[] = [
     }),
   },
   {
+    method: "POST",
+    pattern: /^\/run-statuses$/,
+    run: worker(async ({ deps, request }, caller) => json(200, await runStatuses(deps, caller, decodeRunStatuses(await readJsonBody(request))))),
+  },
+  {
     method: "GET",
     pattern: /^\/attempts\/([^/]+)\/inputs$/,
     run: worker(async ({ deps, url, id }, caller) => {
@@ -134,34 +144,8 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: /^\/attempts\/([^/]+)\/heartbeat$/, run: worker(async ({ deps, id }, caller) => json(200, await heartbeat(deps, caller, id))) },
   {
     method: "POST",
-    pattern: /^\/attempts\/([^/]+)\/intents$/,
-    run: worker(async ({ deps, request, id }, caller) => json(200, await recordIntent(deps, caller, id, decodeIntent(await readJsonBody(request))))),
-  },
-  {
-    method: "POST",
-    pattern: /^\/attempts\/([^/]+)\/pending-merge$/,
-    run: worker(async ({ deps, request, id }, caller) =>
-      json(200, await recordPendingMerge(deps, caller, id, decodePendingMerge(await readJsonBody(request)))),
-    ),
-  },
-  {
-    method: "POST",
-    pattern: /^\/attempts\/([^/]+)\/merged$/,
-    run: worker(async ({ deps, request, id }, caller) =>
-      json(200, await recordMerged(deps, caller, id, decodeMergeRef("request_recordMerged", await readJsonBody(request)))),
-    ),
-  },
-  {
-    method: "POST",
-    pattern: /^\/attempts\/([^/]+)\/adopt$/,
-    run: worker(async ({ deps, request, id }, caller) =>
-      json(200, await adoptMerge(deps, caller, id, decodeMergeRef("request_adoptMerge", await readJsonBody(request)))),
-    ),
-  },
-  {
-    method: "POST",
-    pattern: /^\/attempts\/([^/]+)\/conflict$/,
-    run: worker(async ({ deps, request, id }, caller) => json(200, await recordConflict(deps, caller, id, decodeConflict(await readJsonBody(request))))),
+    pattern: /^\/attempts\/([^/]+)\/release$/,
+    run: worker(async ({ deps, request, id }, caller) => json(200, await releaseAttempt(deps, caller, id, decodeWorkerRelease(await readJsonBody(request))))),
   },
   {
     method: "POST",

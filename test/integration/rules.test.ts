@@ -36,7 +36,7 @@ describe("protocol rules", () => {
     });
     expect(answer.body.results[0]).toMatchObject({ question: 1, status: 409 });
     const events = await h.db.sql`select kind from events where run_id = ${runId} order by event_id`;
-    expect(events.map((row) => row["kind"])).toEqual(["QUESTION_OPENED", "RUN_CANCELLED"]);
+    expect(events.map((row) => row["kind"])).toEqual(["QUESTION_OPENED", "RUN_RELEASED", "RUN_CANCELLED"]);
   });
 
   it("numbers questions per task across runs", async () => {

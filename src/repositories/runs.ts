@@ -1,7 +1,9 @@
 // Runs. Every mutation of a run happens after `lockRun` in the same transaction (protocol §13).
-import type { IntentRecord, RunRecord } from "../domain/entities.ts";
+import { HOLD_SECONDS } from "../config/defaults.ts";
+import type { RunRecord } from "../domain/entities.ts";
 import type { LimitsInput } from "../domain/requests.ts";
-import type { RunReason, RunStatus } from "../domain/vocabulary.ts";
+import { RUN_STATUSES, type RunReason, type RunStatus } from "../domain/vocabulary.ts";
+import { asNullableDate, asOneOf, asString } from "../lib/decode.ts";
 import { jsonParam, type Db, type DbRow } from "./db.ts";
 import { decodeRun } from "./rows.ts";
 
@@ -80,8 +82,59 @@ export async function setRunReason(db: Db, runId: string, reason: RunReason): Pr
   await db`update runs set reason = ${reason} where run_id = ${runId}`;
 }
 
-export async function setRunIntent(db: Db, runId: string, intent: IntentRecord): Promise<void> {
-  await db`update runs set intent = ${jsonParam(db, intent)}::jsonb where run_id = ${runId}`;
+/** NG8, NG9: the worker now holds the run for HOLD_SECONDS; null returns the run to the pool. */
+export async function setRunWorker(db: Db, runId: string, workerId: string | null): Promise<void> {
+  await db`update runs set worker_id = ${workerId},
+      hold_expires_at = case when ${workerId}::uuid is null then null else clock_timestamp() + ${HOLD_SECONDS} * interval '1 second' end
+    where run_id = ${runId}`;
+}
+
+/** NG9: renews the hold when `workerId` still holds the non-terminal run; otherwise changes nothing. */
+export async function extendHold(db: Db, runId: string, workerId: string): Promise<void> {
+  await db`update runs set hold_expires_at = clock_timestamp() + ${HOLD_SECONDS} * interval '1 second'
+    where run_id = ${runId} and worker_id = ${workerId} and status in ('RUNNING', 'WAITING_FOR_HITL', 'CANCELLING')`;
+}
+
+/**
+ * Non-terminal held runs whose hold has passed and that run no attempt (NG9), optionally limited to runs or to the runs
+ * of a user's tasks, oldest hold first.
+ */
+export async function findLapsedHolds(db: Db, filter: { runIds?: readonly string[]; userId?: string; taskId?: string }, limit: number): Promise<string[]> {
+  const runIds = filter.runIds === undefined ? null : [...filter.runIds];
+  const rows = await db<DbRow[]>`select r.run_id from runs r join tasks t on t.task_id = r.task_id
+    where r.worker_id is not null and r.status in ('RUNNING', 'WAITING_FOR_HITL', 'CANCELLING')
+      and r.hold_expires_at <= clock_timestamp()
+      and not exists (select 1 from attempts a where a.run_id = r.run_id and a.status = 'RUNNING')
+      and (${runIds}::uuid[] is null or r.run_id = any(${runIds}::uuid[]))
+      and (${filter.userId ?? null}::uuid is null or t.user_id = ${filter.userId ?? null}::uuid)
+      and (${filter.taskId ?? null}::uuid is null or t.task_id = ${filter.taskId ?? null}::uuid)
+    order by r.hold_expires_at limit ${limit}`;
+  return rows.map((row) => asString(row["run_id"], "runs.run_id"));
+}
+
+/** True when the locked run's hold has passed (database time). */
+export async function holdPassed(db: Db, runId: string): Promise<boolean> {
+  const rows = await db<DbRow[]>`select hold_expires_at <= clock_timestamp() as passed from runs where run_id = ${runId}`;
+  return rows[0]?.["passed"] === true;
+}
+
+export interface RunStatusRecord {
+  run_id: string;
+  status: RunRecord["status"];
+  finished_at: Date | null;
+}
+
+/** NG10: status of the given runs in which the worker has at least one attempt, by run id. */
+export async function runStatusesForWorker(db: Db, workerId: string, runIds: readonly string[]): Promise<RunStatusRecord[]> {
+  const rows = await db<DbRow[]>`select r.run_id, r.status, r.finished_at from runs r
+    where r.run_id = any(${[...runIds]}::uuid[])
+      and exists (select 1 from attempts a where a.run_id = r.run_id and a.worker_id = ${workerId})
+    order by r.run_id`;
+  return rows.map((row) => ({
+    run_id: asString(row["run_id"], "runs.run_id"),
+    status: asOneOf(row["status"], RUN_STATUSES, "runs.status"),
+    finished_at: asNullableDate(row["finished_at"], "runs.finished_at"),
+  }));
 }
 
 /** Increments `replans_used` and returns the new value. */
@@ -92,10 +145,6 @@ export async function takeReplan(db: Db, runId: string): Promise<number> {
   return value;
 }
 
-export async function setMergeFailures(db: Db, runId: string, count: number): Promise<void> {
-  await db`update runs set merge_failures = ${count} where run_id = ${runId}`;
-}
-
 /** Reserves `count` consecutive step ordinals and returns the first. */
 export async function reserveOrdinals(db: Db, runId: string, count: number): Promise<number> {
   const rows = await db<DbRow[]>`update runs set next_ordinal = next_ordinal + ${count} where run_id = ${runId}
@@ -103,10 +152,6 @@ export async function reserveOrdinals(db: Db, runId: string, count: number): Pro
   const value = rows[0]?.["first"];
   if (typeof value !== "number") throw new Error(`run ${runId} has no ordinal counter`);
   return value;
-}
-
-export async function insertExclusion(db: Db, runId: string, workerId: string): Promise<void> {
-  await db`insert into run_worker_exclusions (run_id, worker_id) values (${runId}, ${workerId}) on conflict do nothing`;
 }
 
 export async function insertEvent(db: Db, runId: string, kind: string, payload: Record<string, unknown>): Promise<void> {

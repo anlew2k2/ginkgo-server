@@ -12,7 +12,7 @@ Requirements: Node 24+, pnpm 11, a PostgreSQL database, and a published workflow
 ```sh
 pnpm install
 export DATABASE_URL=postgres://ginkgo:ginkgo@127.0.0.1:55434/ginkgo
-export GINKGO_WORKFLOWS_URL=http://127.0.0.1:4000   # no trailing slash
+export GINKGO_WORKFLOWS_URL=http://127.0.0.1:4300   # pnpm serve of ginkgo-workflows; no trailing slash
 pnpm migrate      # applies migrations/*.sql; the server never migrates at startup
 pnpm dev          # http://localhost:3000 (PORT overrides)
 ```

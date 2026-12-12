@@ -1,11 +1,11 @@
 // Row decoders: every repository result passes through one of these before leaving src/repositories/.
 import type {
   AttemptRecord,
-  BranchRecord,
   IntentRecord,
   PendingMergeRecord,
   QuestionRecord,
   RunRecord,
+  RunWorkspaceRecord,
   SettingsRecord,
   StageRecord,
   StepRecord,
@@ -27,6 +27,7 @@ import {
   STEP_TYPES,
 } from "../domain/vocabulary.ts";
 import {
+  asArray,
   asBoolean,
   asDate,
   asInteger,
@@ -73,38 +74,35 @@ function decodeWorkspaceFields(value: UnknownRecord, path: string): WorkspaceRec
   };
 }
 
-function decodeWorkspace(value: unknown): WorkspaceRecord | null {
-  if (value === null || value === undefined) return null;
-  return decodeWorkspaceFields(asRecord(value, "runs.workspace"), "runs.workspace");
-}
-
 function decodeIntent(value: unknown): IntentRecord | null {
   if (value === null || value === undefined) return null;
   const record = asRecord(value, "runs.intent");
   return {
-    ...decodeWorkspaceFields(record, "runs.intent"),
     step_id: asString(record["step_id"], "runs.intent.step_id"),
     recorded_at: asString(record["recorded_at"], "runs.intent.recorded_at"),
+    workspaces: asArray(record["workspaces"], "runs.intent.workspaces").map((item, index) =>
+      decodeWorkspaceFields(asRecord(item, `runs.intent.workspaces[${index}]`), `runs.intent.workspaces[${index}]`),
+    ),
   };
 }
 
 function decodePendingMerge(value: unknown): PendingMergeRecord | null {
   if (value === null || value === undefined) return null;
-  const record = asRecord(value, "runs.pending_merge");
+  const record = asRecord(value, "run_workspaces.pending_merge");
   return {
-    step_id: asString(record["step_id"], "runs.pending_merge.step_id"),
-    head: asString(record["head"], "runs.pending_merge.head"),
-    base: asString(record["base"], "runs.pending_merge.base"),
+    step_id: asString(record["step_id"], "run_workspaces.pending_merge.step_id"),
+    head: asString(record["head"], "run_workspaces.pending_merge.head"),
+    base: asString(record["base"], "run_workspaces.pending_merge.base"),
   };
 }
 
-function decodeBranch(value: unknown): BranchRecord | null {
-  if (value === null || value === undefined) return null;
-  const record = asRecord(value, "runs.branch_delivered");
+export function decodeRunWorkspace(row: DbRow): RunWorkspaceRecord {
   return {
-    repository: asString(record["repository"], "runs.branch_delivered.repository"),
-    branch: asString(record["branch"], "runs.branch_delivered.branch"),
-    commit: asString(record["commit"], "runs.branch_delivered.commit"),
+    ...decodeWorkspaceFields(row, "run_workspaces"),
+    position: asInteger(row["position"], "run_workspaces.position"),
+    integration_head: asString(row["integration_head"], "run_workspaces.integration_head"),
+    pending_merge: decodePendingMerge(row["pending_merge"]),
+    delivered_commit: asNullableString(row["delivered_commit"], "run_workspaces.delivered_commit"),
   };
 }
 
@@ -126,11 +124,7 @@ export function decodeRun(row: DbRow): RunRecord {
     },
     replans_used: asInteger(row["replans_used"], "runs.replans_used"),
     merge_failures: asInteger(row["merge_failures"], "runs.merge_failures"),
-    workspace: decodeWorkspace(row["workspace"]),
-    integration_head: asNullableString(row["integration_head"], "runs.integration_head"),
     intent: decodeIntent(row["intent"]),
-    pending_merge: decodePendingMerge(row["pending_merge"]),
-    branch_delivered: decodeBranch(row["branch_delivered"]),
     started_at: asDate(row["started_at"], "runs.started_at"),
     finished_at: asNullableDate(row["finished_at"], "runs.finished_at"),
   };
@@ -158,6 +152,7 @@ export function decodeStep(row: DbRow): StepRecord {
     instruction_step_id: asNullableString(row["instruction_step_id"], "steps.instruction_step_id"),
     depends_on: asStringArray(row["depends_on"], "steps.depends_on"),
     writes_code: asBoolean(row["writes_code"], "steps.writes_code"),
+    repository: asNullableString(row["repository"], "steps.repository"),
     actions: asStringArray(row["actions"], "steps.actions"),
     content: asNullableString(row["content"], "steps.content"),
     status: asOneOf(row["status"], STEP_STATUSES, "steps.status"),

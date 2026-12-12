@@ -1,13 +1,15 @@
-// Heartbeat (W8, O3) and integration-branch intents (G1).
+// Heartbeat (W8, O3) and integration-branch intents (G1, MR3).
 import { LEASE_SECONDS } from "../../config/defaults.ts";
-import { ApiError, invalidRequest, invalidState } from "../../domain/errors.ts";
+import { ApiError, invalidState } from "../../domain/errors.ts";
 import type { IntentRecord } from "../../domain/entities.ts";
 import type { WorkspaceInput } from "../../domain/requests.ts";
+import { checkWorkspaceSet, sameWorkspaceSet } from "../../domain/workspaces.ts";
 import { extendLease } from "../../repositories/attempts.ts";
 import { databaseNow } from "../../repositories/db.ts";
 import { findStep } from "../../repositories/graph.ts";
 import { touchWorker } from "../../repositories/identity.ts";
 import { setRunIntent } from "../../repositories/runs.ts";
+import { listRunWorkspaces } from "../../repositories/workspaces.ts";
 import type { HandlerDeps, WorkerCaller } from "../context.ts";
 import { committedError, ok, transact } from "../transaction.ts";
 import { checkLease, lockOwnedAttempt } from "./attemptAccess.ts";
@@ -28,20 +30,12 @@ export async function heartbeat(deps: HandlerDeps, worker: WorkerCaller, attempt
   });
 }
 
-function sameIntent(a: IntentRecord, stepId: string, b: WorkspaceInput): boolean {
-  return (
-    a.step_id === stepId &&
-    a.repository === b.repository &&
-    a.base_branch === b.base_branch &&
-    a.base_commit === b.base_commit &&
-    a.integration_branch === b.integration_branch
-  );
-}
-
-export async function recordIntent(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, input: WorkspaceInput): Promise<IntentRecord> {
-  if (input.integration_branch === "ginkgo" || input.integration_branch.startsWith("ginkgo/")) {
-    throw invalidRequest("integration_branch may not be under ginkgo/");
-  }
+/**
+ * Records the whole set as the run's intent (last one wins). The same set from the same step returns the stored intent
+ * unchanged (idempotent). 409 WORKSPACE_ALREADY_SET once the run has workspaces.
+ */
+export async function recordIntent(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, workspaces: readonly WorkspaceInput[]): Promise<IntentRecord> {
+  checkWorkspaceSet(workspaces);
   return transact(deps, "intent", async (tx, effects) => {
     const locked = await lockOwnedAttempt(tx, worker, attemptId);
     const lost = await checkLease(tx, locked, effects);
@@ -51,10 +45,19 @@ export async function recordIntent(deps: HandlerDeps, worker: WorkerCaller, atte
     if (attempt.kind !== "STEP" || step === null || step.type !== "synthesis") {
       throw invalidState("intents are accepted only from a synthesis STEP attempt");
     }
-    if (run.workspace !== null) throw new ApiError("WORKSPACE_ALREADY_SET", "the run already has a workspace");
-    if (run.intent !== null && sameIntent(run.intent, step.step_id, input)) return ok(run.intent);
+    if ((await listRunWorkspaces(tx, run.run_id)).length > 0) throw new ApiError("WORKSPACE_ALREADY_SET", "the run already has workspaces");
+    if (run.intent !== null && run.intent.step_id === step.step_id && sameWorkspaceSet(run.intent.workspaces, workspaces)) return ok(run.intent);
     const recordedAt = await databaseNow(tx);
-    const intent: IntentRecord = { step_id: step.step_id, ...input, recorded_at: recordedAt.toISOString() };
+    const intent: IntentRecord = {
+      step_id: step.step_id,
+      recorded_at: recordedAt.toISOString(),
+      workspaces: workspaces.map((workspace) => ({
+        repository: workspace.repository,
+        base_branch: workspace.base_branch,
+        base_commit: workspace.base_commit,
+        integration_branch: workspace.integration_branch,
+      })),
+    };
     await setRunIntent(tx, run.run_id, intent);
     return ok(intent);
   });

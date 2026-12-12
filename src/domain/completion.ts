@@ -3,6 +3,7 @@ import { nodesOnCycles } from "../lib/toposort.ts";
 import { ApiError, invalidRequest } from "./errors.ts";
 import type { CompletionInput, NodeInput } from "./requests.ts";
 import type { AttemptKind, StepType } from "./vocabulary.ts";
+import { checkWorkspaceSet } from "./workspaces.ts";
 
 export interface ShapeContext {
   kind: AttemptKind;
@@ -16,7 +17,7 @@ export function checkCompletionShape(body: CompletionInput, context: ShapeContex
     throw invalidRequest("failure is required with outcome FAILED and only then");
   }
   if (context.kind === "MERGE") {
-    if (body.nodes !== null || body.stage_result !== null || body.workspace !== null || body.git !== null) {
+    if (body.nodes !== null || body.stage_result !== null || body.workspaces !== null || body.git !== null) {
       throw invalidRequest("MERGE attempts accept only outcome, failure, usage, workflow_version and result_md");
     }
     if (!MERGE_OUTCOMES.has(body.outcome)) throw invalidRequest("MERGE attempts complete with DONE, FAILED or CANCELLED");
@@ -33,7 +34,13 @@ export function checkCompletionShape(body: CompletionInput, context: ShapeContex
       throw invalidRequest("a synthesis DONE carries exactly one of non-empty nodes or stage_result");
     }
   }
-  if (body.workspace !== null && type !== "synthesis") throw invalidRequest("workspace is accepted only on a synthesis");
+  if (body.workspaces !== null) {
+    if (type !== "synthesis") throw invalidRequest("workspaces are accepted only on a synthesis");
+    checkWorkspaceSet(body.workspaces);
+  }
+  if ((body.git?.branches_delivered ?? null) !== null && type !== "synthesis") {
+    throw invalidRequest("git.branches_delivered is accepted only on a synthesis");
+  }
 }
 
 export interface NodeContext {
@@ -44,13 +51,31 @@ export interface NodeContext {
   existingKeys: ReadonlySet<string>;
   /** Steps of the stage: local id and type. */
   stageSteps: ReadonlyArray<{ local_id: string; type: StepType }>;
+  /** Repositories a node may name: the run's workspaces and those of the same completion (MR4). */
+  repositories: ReadonlySet<string>;
+}
+
+/** MR4: `repository` is required iff `writes_code`, and names a repository of the run. */
+function checkNodeRepository(node: NodeInput, repositories: ReadonlySet<string>): void {
+  if (!node.writes_code) {
+    if (node.repository !== null) throw invalidRequest(`node ${node.id} does not write code and may not carry a repository`);
+    return;
+  }
+  if (node.repository === null) throw invalidRequest(`node ${node.id} writes code and must name its repository`);
+  if (!repositories.has(node.repository)) {
+    const known = repositories.size === 0 ? "the run has no workspaces yet" : `known: ${[...repositories].join(", ")}`;
+    throw invalidRequest(`node ${node.id} names repository ${node.repository}, which is not a workspace of the run (${known})`);
+  }
 }
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Rejects reserved, duplicate and colliding ids, dependencies on unknown steps or on a synthesis, and cycles. */
+/**
+ * Rejects reserved, duplicate and colliding ids, repositories that break MR4, dependencies on unknown steps or on a
+ * synthesis, and cycles.
+ */
 export function checkNodes(nodes: readonly NodeInput[], context: NodeContext): void {
   const replanId = new RegExp(`^${escapeRegExp(context.synthesisLocalId)}-[0-9]+$`);
   const ids = new Set<string>();
@@ -58,6 +83,7 @@ export function checkNodes(nodes: readonly NodeInput[], context: NodeContext): v
     if (node.id === "lock" || replanId.test(node.id)) throw invalidRequest(`node id ${node.id} is reserved`);
     if (ids.has(node.id)) throw invalidRequest(`node id ${node.id} appears twice`);
     ids.add(node.id);
+    checkNodeRepository(node, context.repositories);
   }
   for (const node of nodes) {
     if (context.existingKeys.has(`${context.stageId}.${node.id}`)) {

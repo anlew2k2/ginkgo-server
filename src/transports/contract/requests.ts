@@ -74,8 +74,13 @@ function workspaceFields(record: UnknownRecord): WorkspaceInput {
   };
 }
 
-export function decodeWorkspace(value: unknown): WorkspaceInput {
-  return workspaceFields(body("request_recordIntent", value));
+function decodeWorkspaceSet(value: unknown, path: string): WorkspaceInput[] {
+  return asArray(value, path).map((item, index) => workspaceFields(asRecord(item, `${path}[${index}]`)));
+}
+
+/** Body of POST /attempts/{id}/intents: the whole set (MR3). */
+export function decodeIntent(value: unknown): WorkspaceInput[] {
+  return decodeWorkspaceSet(body("request_recordIntent", value)["workspaces"], "workspaces");
 }
 
 export function decodePendingMerge(value: unknown): PendingMergeInput {
@@ -100,6 +105,7 @@ function decodeNode(value: unknown, index: number): NodeInput {
     content: asString(node["content"], "content"),
     depends_on: node["depends_on"] === undefined ? [] : asStringArray(node["depends_on"], "depends_on"),
     writes_code: node["writes_code"] === undefined ? false : asBoolean(node["writes_code"], "writes_code"),
+    repository: node["repository"] === undefined ? null : asString(node["repository"], "repository"),
     actions: node["actions"] === undefined ? [] : asStringArray(node["actions"], "actions"),
   };
 }
@@ -116,14 +122,16 @@ function decodeUsage(value: unknown): UsageInput | null {
   };
 }
 
-function decodeBranch(value: unknown): BranchDeliveredInput | null {
+function decodeBranches(value: unknown): BranchDeliveredInput[] | null {
   if (value === undefined) return null;
-  const branch = asRecord(value, "branch_delivered");
-  return {
-    repository: asString(branch["repository"], "repository"),
-    branch: asString(branch["branch"], "branch"),
-    commit: asString(branch["commit"], "commit"),
-  };
+  return asArray(value, "git.branches_delivered").map((item, index) => {
+    const branch = asRecord(item, `git.branches_delivered[${index}]`);
+    return {
+      repository: asString(branch["repository"], "repository"),
+      branch: asString(branch["branch"], "branch"),
+      commit: asString(branch["commit"], "commit"),
+    };
+  });
 }
 
 export function decodeCompletion(value: unknown): CompletionInput {
@@ -136,13 +144,13 @@ export function decodeCompletion(value: unknown): CompletionInput {
       failure === null ? null : { cause: asOneOf(failure["cause"], FAILURE_CAUSES, "failure.cause"), detail: asString(failure["detail"], "failure.detail") },
     nodes: record["nodes"] === undefined ? null : asArray(record["nodes"], "nodes").map(decodeNode),
     stage_result: record["stage_result"] === undefined ? null : asOneOf(record["stage_result"], ["PASS", "NO_OP"] as const, "stage_result"),
-    workspace: record["workspace"] === undefined ? null : workspaceFields(asRecord(record["workspace"], "workspace")),
+    workspaces: record["workspaces"] === undefined ? null : decodeWorkspaceSet(record["workspaces"], "workspaces"),
     git:
       git === null
         ? null
         : {
             head_commit: git["head_commit"] === undefined ? null : asString(git["head_commit"], "git.head_commit"),
-            branch_delivered: decodeBranch(git["branch_delivered"]),
+            branches_delivered: decodeBranches(git["branches_delivered"]),
           },
     usage: decodeUsage(record["usage"]),
     workflow_version: asString(record["workflow_version"], "workflow_version"),

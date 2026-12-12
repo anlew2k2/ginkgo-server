@@ -73,22 +73,33 @@ export function stepOf(detail: CallResult["body"], stepId: string): CallResult["
   throw new Error(`step ${stepId} not in run`);
 }
 
-export const WORKSPACE = {
-  repository: "git@example.com:org/repo.git",
-  base_branch: "main",
-  base_commit: SHA("1"),
-  integration_branch: "feature/thing",
-};
+export const REPO = "git@example.com:org/repo.git";
 
-/** Runs the intake stage of `simple`, its synthesis recording the integration-branch intent and the workspace. */
-export async function runIntakeWithWorkspace(h: Harness, token: string): Promise<void> {
+/** A single-repository workspace set. */
+export const WORKSPACES = [{ repository: REPO, base_branch: "main", base_commit: SHA("1"), integration_branch: "feature/thing" }];
+
+export const API_REPO = "git@example.com:acme/api.git";
+export const WEB_REPO = "git@example.com:acme/web.git";
+
+/** A two-repository workspace set: api at SHA 1, web at SHA a on another base branch. */
+export const TWO_REPOS = [
+  { repository: API_REPO, base_branch: "main", base_commit: SHA("1"), integration_branch: "feature/thing" },
+  { repository: WEB_REPO, base_branch: "develop", base_commit: SHA("a"), integration_branch: "feature/thing" },
+];
+
+export async function recordIntent(h: Harness, token: string, attemptId: string, workspaces: unknown): Promise<CallResult> {
+  return h.call("POST", `/attempts/${attemptId}/intents`, { token, body: { workspaces } });
+}
+
+/** Runs the intake stage of `simple`, its synthesis recording the integration-branch intent and the workspaces. */
+export async function runIntakeWithWorkspace(h: Harness, token: string, workspaces: readonly object[] = WORKSPACES): Promise<void> {
   const plan = await claimStep(h, token, "intake.plan");
   await done(h, token, plan.attempt_id, { nodes: [] });
   const check = await claimStep(h, token, "intake.check");
   await done(h, token, check.attempt_id);
   const synthesis = await claimStep(h, token, "intake.synthesis");
-  expect(synthesis.run.workspace).toBeNull();
-  const intent = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token, body: WORKSPACE });
+  expect(synthesis.run.workspaces).toEqual([]);
+  const intent = await recordIntent(h, token, synthesis.attempt_id, workspaces);
   expect(intent.status).toBe(200);
-  await done(h, token, synthesis.attempt_id, { stage_result: "PASS", workspace: WORKSPACE });
+  await done(h, token, synthesis.attempt_id, { stage_result: "PASS", workspaces });
 }

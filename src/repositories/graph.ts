@@ -33,6 +33,7 @@ export interface NewStep {
   instruction_step_id: string | null;
   depends_on: string[];
   writes_code: boolean;
+  repository: string | null;
   actions: string[];
   content: string | null;
   resolves_step_id: string | null;
@@ -41,10 +42,10 @@ export interface NewStep {
 export async function insertSteps(db: Db, runId: string, steps: readonly NewStep[]): Promise<void> {
   for (const step of steps) {
     await db`insert into steps (run_id, step_id, stage_index, local_id, ordinal, type, source, instruction_step_id, depends_on,
-        writes_code, actions, content, status, resolves_step_id)
+        writes_code, repository, actions, content, status, resolves_step_id)
       values (${runId}, ${step.step_id}, ${step.stage_index}, ${step.local_id}, ${step.ordinal}, ${step.type}, ${step.source},
-        ${step.instruction_step_id}, ${step.depends_on}::text[], ${step.writes_code}, ${step.actions}::text[], ${step.content},
-        'PENDING', ${step.resolves_step_id})`;
+        ${step.instruction_step_id}, ${step.depends_on}::text[], ${step.writes_code}, ${step.repository}, ${step.actions}::text[],
+        ${step.content}, 'PENDING', ${step.resolves_step_id})`;
   }
 }
 
@@ -71,6 +72,11 @@ export async function incrementFailedAttempts(db: Db, runId: string, stepId: str
   const value = rows[0]?.["failed_attempts"];
   if (typeof value !== "number") throw new Error(`step ${stepId} has no failure counter`);
   return value;
+}
+
+/** H6: a declared code-writing step takes the run's only repository at its first claim. */
+export async function setStepRepository(db: Db, runId: string, stepId: string, repository: string): Promise<void> {
+  await db`update steps set repository = ${repository} where run_id = ${runId} and step_id = ${stepId}`;
 }
 
 export async function setStartCommit(db: Db, runId: string, stepId: string, commit: string): Promise<void> {
@@ -111,10 +117,14 @@ export async function addDependencyToDependents(db: Db, runId: string, conflicte
     where run_id = ${runId} and status = 'PENDING' and ${conflicted}::text = any(depends_on)`;
 }
 
-/** Steps waiting to merge, oldest first (G3). */
-export async function pendingMergeSteps(db: Db, runId: string, limit: number): Promise<StepRecord[]> {
-  const rows = await db<DbRow[]>`select * from steps where run_id = ${runId} and merge_state = 'PENDING'
-    order by merge_queued_at, ordinal limit ${limit}`;
+/** Steps waiting to merge, oldest first (G3), at most `limitPerRepository` of each repository (H8). */
+export async function pendingMergeSteps(db: Db, runId: string, limitPerRepository: number): Promise<StepRecord[]> {
+  const rows = await db<DbRow[]>`select * from (
+      select s.*, row_number() over (partition by s.repository order by s.merge_queued_at, s.ordinal) as queue_position
+      from steps s where s.run_id = ${runId} and s.merge_state = 'PENDING'
+    ) queued
+    where queue_position <= ${limitPerRepository}
+    order by merge_queued_at, ordinal`;
   return rows.map(decodeStep);
 }
 

@@ -1,5 +1,5 @@
 // Runs. Every mutation of a run happens after `lockRun` in the same transaction (protocol §13).
-import type { BranchRecord, IntentRecord, PendingMergeRecord, RunRecord, WorkspaceRecord } from "../domain/entities.ts";
+import type { IntentRecord, RunRecord } from "../domain/entities.ts";
 import type { LimitsInput } from "../domain/requests.ts";
 import type { RunReason, RunStatus } from "../domain/vocabulary.ts";
 import { jsonParam, type Db, type DbRow } from "./db.ts";
@@ -80,26 +80,8 @@ export async function setRunReason(db: Db, runId: string, reason: RunReason): Pr
   await db`update runs set reason = ${reason} where run_id = ${runId}`;
 }
 
-export async function setRunWorkspace(db: Db, runId: string, workspace: WorkspaceRecord): Promise<void> {
-  await db`update runs set workspace = ${jsonParam(db, workspace)}::jsonb, integration_head = ${workspace.base_commit}, intent = null
-    where run_id = ${runId}`;
-}
-
 export async function setRunIntent(db: Db, runId: string, intent: IntentRecord): Promise<void> {
   await db`update runs set intent = ${jsonParam(db, intent)}::jsonb where run_id = ${runId}`;
-}
-
-export async function setPendingMerge(db: Db, runId: string, pending: PendingMergeRecord | null): Promise<void> {
-  await db`update runs set pending_merge = ${pending === null ? null : jsonParam(db, pending)}::jsonb where run_id = ${runId}`;
-}
-
-/** Records a merge: new integration head, no pending merge. */
-export async function advanceIntegrationHead(db: Db, runId: string, head: string): Promise<void> {
-  await db`update runs set integration_head = ${head}, pending_merge = null where run_id = ${runId}`;
-}
-
-export async function setBranchDelivered(db: Db, runId: string, branch: BranchRecord): Promise<void> {
-  await db`update runs set branch_delivered = ${jsonParam(db, branch)}::jsonb, reason = 'BRANCH_DELIVERED' where run_id = ${runId}`;
 }
 
 /** Increments `replans_used` and returns the new value. */

@@ -49,15 +49,25 @@ export interface WorkspaceRecord {
   integration_branch: string;
 }
 
-export interface IntentRecord extends WorkspaceRecord {
+/** The latest integration-branch intent of a run without workspaces: the whole set (G1, MR3). */
+export interface IntentRecord {
   step_id: string;
   recorded_at: string;
+  workspaces: WorkspaceRecord[];
 }
 
 export interface PendingMergeRecord {
   step_id: string;
   head: string;
   base: string;
+}
+
+/** One repository of a run (MR1, MR10), a `run_workspaces` row. */
+export interface RunWorkspaceRecord extends WorkspaceRecord {
+  position: number;
+  integration_head: string;
+  pending_merge: PendingMergeRecord | null;
+  delivered_commit: string | null;
 }
 
 export interface BranchRecord {
@@ -78,11 +88,7 @@ export interface RunRecord {
   limits: LimitsInput;
   replans_used: number;
   merge_failures: number;
-  workspace: WorkspaceRecord | null;
-  integration_head: string | null;
   intent: IntentRecord | null;
-  pending_merge: PendingMergeRecord | null;
-  branch_delivered: BranchRecord | null;
   started_at: Date;
   finished_at: Date | null;
 }
@@ -106,6 +112,8 @@ export interface StepRecord {
   instruction_step_id: string | null;
   depends_on: string[];
   writes_code: boolean;
+  /** The repository a code-writing step changes (MR4). */
+  repository: string | null;
   actions: string[];
   content: string | null;
   status: StepStatus;

@@ -55,6 +55,7 @@ export interface NodeInput {
   content: string;
   depends_on: string[];
   writes_code: boolean;
+  repository: string | null;
   actions: string[];
 }
 
@@ -77,8 +78,8 @@ export interface CompletionInput {
   failure: { cause: FailureCause; detail: string } | null;
   nodes: NodeInput[] | null;
   stage_result: "PASS" | "NO_OP" | null;
-  workspace: WorkspaceInput | null;
-  git: { head_commit: string | null; branch_delivered: BranchDeliveredInput | null } | null;
+  workspaces: WorkspaceInput[] | null;
+  git: { head_commit: string | null; branches_delivered: BranchDeliveredInput[] | null } | null;
   usage: UsageInput | null;
   workflow_version: string;
   result_md: string;

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { actors, claim, claimStep, complete, done, runDetail, runIntakeWithWorkspace, SHA, startTask, stepOf, stepStatuses } from "../helpers/flow.ts";
+import { actors, claim, claimStep, complete, done, REPO, runDetail, runIntakeWithWorkspace, SHA, startTask, stepOf, stepStatuses } from "../helpers/flow.ts";
 import { createHarness, type Harness } from "../helpers/harness.ts";
 
 describe("code-writing steps and the merge queue", () => {
@@ -17,22 +17,24 @@ describe("code-writing steps and the merge queue", () => {
     const { runId } = await startTask(h, a.user.token);
     await runIntakeWithWorkspace(h, w);
     let detail = await runDetail(h, a.user.token, runId);
-    expect(detail.workspace).toMatchObject({ base_commit: SHA("1"), integration_head: SHA("1"), integration_branch: "feature/thing" });
+    expect(detail.workspaces).toEqual([
+      { repository: REPO, base_branch: "main", base_commit: SHA("1"), integration_head: SHA("1"), integration_branch: "feature/thing" },
+    ]);
 
     const plan = await claimStep(h, w, "build.plan");
-    expect(plan.run.workspace.integration_head).toBe(SHA("1"));
+    expect(plan.run.workspaces[0].integration_head).toBe(SHA("1"));
     expect(plan.run.intent).toBeNull();
     await done(h, w, plan.attempt_id, {
       nodes: [
-        { id: "api", content: "api", writes_code: true },
-        { id: "ui", content: "ui", writes_code: true, depends_on: ["api"] },
+        { id: "api", content: "api", writes_code: true, repository: REPO },
+        { id: "ui", content: "ui", writes_code: true, repository: REPO, depends_on: ["api"] },
         { id: "e2e", content: "e2e", depends_on: ["ui"] },
       ],
     });
 
     const api = await claimStep(h, w, "build.api");
     expect(api.step.start_commit).toBe(SHA("1"));
-    expect(api.step.writes_code).toBe(true);
+    expect(api.step).toMatchObject({ writes_code: true, repository: REPO });
     await done(h, w, api.attempt_id, { git: { head_commit: SHA("2") } });
     detail = await runDetail(h, a.user.token, runId);
     expect(stepOf(detail, "build.api")).toMatchObject({ status: "DONE", merge_state: "PENDING", head_commit: SHA("2") });
@@ -41,9 +43,15 @@ describe("code-writing steps and the merge queue", () => {
     const merge = await claim(h, w);
     expect(merge).toMatchObject({ kind: "MERGE", step: null, inputs: [] });
     expect(merge.merge).toEqual({
-      integration_head: SHA("1"),
-      pending_merge: null,
-      pending: [{ step_id: "build.api", branch: `ginkgo/${runId}/build.api`, head_commit: SHA("2") }],
+      repositories: [
+        {
+          repository: REPO,
+          integration_branch: "feature/thing",
+          integration_head: SHA("1"),
+          pending_merge: null,
+          pending: [{ step_id: "build.api", branch: `ginkgo/${runId}/build.api`, head_commit: SHA("2") }],
+        },
+      ],
     });
     expect(await claim(h, w)).toBeNull();
 
@@ -57,11 +65,13 @@ describe("code-writing steps and the merge queue", () => {
       token: w,
       body: { step_id: "build.api", head: SHA("3"), base: SHA("1") },
     });
-    expect(pending.body.pending_merge).toEqual({ step_id: "build.api", head: SHA("3"), base: SHA("1") });
+    expect(pending.body.repositories[0].pending_merge).toEqual({ step_id: "build.api", head: SHA("3"), base: SHA("1") });
     const wrongHead = await h.call("POST", `/attempts/${merge.attempt_id}/merged`, { token: w, body: { step_id: "build.api", head: SHA("4") } });
     expect(wrongHead.body.error.code).toBe("INTEGRATION_HEAD_MISMATCH");
     const merged = await h.call("POST", `/attempts/${merge.attempt_id}/merged`, { token: w, body: { step_id: "build.api", head: SHA("3") } });
-    expect(merged.body).toEqual({ integration_head: SHA("3"), pending_merge: null, pending: [] });
+    expect(merged.body).toEqual({
+      repositories: [{ repository: REPO, integration_branch: "feature/thing", integration_head: SHA("3"), pending_merge: null, pending: [] }],
+    });
     const replay = await h.call("POST", `/attempts/${merge.attempt_id}/merged`, { token: w, body: { step_id: "build.api", head: SHA("3") } });
     expect(replay.status).toBe(200);
     expect(replay.body).toEqual(merged.body);
@@ -84,7 +94,14 @@ describe("code-writing steps and the merge queue", () => {
     detail = await runDetail(h, a.user.token, runId);
     expect(stepOf(detail, "build.ui").merge_state).toBe("CONFLICT");
     expect(stepOf(detail, "build.e2e").depends_on).toEqual(["build.ui", "build.ui.resolve-1"]);
-    expect(stepOf(detail, "build.ui.resolve-1")).toMatchObject({ type: "resolve", source: "RESOLVE", writes_code: true, status: "READY", depends_on: [] });
+    expect(stepOf(detail, "build.ui.resolve-1")).toMatchObject({
+      type: "resolve",
+      source: "RESOLVE",
+      writes_code: true,
+      repository: REPO,
+      status: "READY",
+      depends_on: [],
+    });
     await done(h, w, merge2.attempt_id);
 
     const resolve = await claimStep(h, w, "build.ui.resolve-1");
@@ -95,7 +112,7 @@ describe("code-writing steps and the merge queue", () => {
     await done(h, w, resolve.attempt_id, { git: { head_commit: SHA("6") } });
     const merge3 = await claim(h, w);
     const adopt = await h.call("POST", `/attempts/${merge3.attempt_id}/adopt`, { token: w, body: { step_id: "build.ui.resolve-1", head: SHA("7") } });
-    expect(adopt.body.integration_head).toBe(SHA("7"));
+    expect(adopt.body.repositories[0].integration_head).toBe(SHA("7"));
     const adoptReplay = await h.call("POST", `/attempts/${merge3.attempt_id}/adopt`, { token: w, body: { step_id: "build.ui.resolve-1", head: SHA("7") } });
     expect(adoptReplay.status).toBe(200);
     const adoptOther = await h.call("POST", `/attempts/${merge3.attempt_id}/adopt`, { token: w, body: { step_id: "build.api", head: SHA("8") } });
@@ -107,14 +124,14 @@ describe("code-writing steps and the merge queue", () => {
     const e2e = await claimStep(h, w, "build.e2e");
     await done(h, w, e2e.attempt_id);
     const synthesis = await claimStep(h, w, "build.synthesis");
-    expect(synthesis.run.workspace.integration_head).toBe(SHA("7"));
+    expect(synthesis.run.workspaces[0].integration_head).toBe(SHA("7"));
     await done(h, w, synthesis.attempt_id, { stage_result: "PASS" });
     const deliver = await claimStep(h, w, "deliver.synthesis");
-    const branch = { repository: "git@example.com:org/repo.git", branch: "feature/thing", commit: SHA("7") };
-    const ack = await done(h, w, deliver.attempt_id, { stage_result: "PASS", result_md: "delivered", git: { branch_delivered: branch } });
+    const branch = { repository: REPO, branch: "feature/thing", commit: SHA("7") };
+    const ack = await done(h, w, deliver.attempt_id, { stage_result: "PASS", result_md: "delivered", git: { branches_delivered: [branch] } });
     expect(ack.run_status).toBe("DONE");
     const result = await h.call("GET", `/runs/${runId}/result`, { token: a.user.token });
-    expect(result.body).toMatchObject({ status: "DONE", result_md: "delivered", branch });
+    expect(result.body).toMatchObject({ status: "DONE", result_md: "delivered", branches: [branch] });
     const run = await h.call("GET", `/runs/${runId}`, { token: a.user.token });
     expect(run.body.reason).toBe("BRANCH_DELIVERED");
   });
@@ -127,7 +144,7 @@ describe("code-writing steps and the merge queue", () => {
     const plan = await claimStep(h, w, "build.plan");
     await done(h, w, plan.attempt_id, {
       nodes: [
-        { id: "api", content: "api", writes_code: true },
+        { id: "api", content: "api", writes_code: true, repository: REPO },
         { id: "doc", content: "doc" },
       ],
     });
@@ -165,7 +182,7 @@ describe("code-writing steps and the merge queue", () => {
     const first = await startTask(h, a.user.token);
     await runIntakeWithWorkspace(h, w);
     const plan = await claimStep(h, w, "build.plan");
-    await done(h, w, plan.attempt_id, { nodes: [{ id: "api", content: "api", writes_code: true }] });
+    await done(h, w, plan.attempt_id, { nodes: [{ id: "api", content: "api", writes_code: true, repository: REPO }] });
     const api = await claimStep(h, w, "build.api");
     await done(h, w, api.attempt_id, { git: { head_commit: SHA("2") } });
     const merge = await claim(h, w);
@@ -176,7 +193,7 @@ describe("code-writing steps and the merge queue", () => {
     const second = await startTask(h, a.user.token);
     await runIntakeWithWorkspace(h, w);
     const plan2 = await claimStep(h, w, "build.plan");
-    await done(h, w, plan2.attempt_id, { nodes: [{ id: "api", content: "api", writes_code: true }] });
+    await done(h, w, plan2.attempt_id, { nodes: [{ id: "api", content: "api", writes_code: true, repository: REPO }] });
     const api2 = await claimStep(h, w, "build.api");
     const failed = await complete(h, w, api2.attempt_id, { outcome: "FAILED", failure: { cause: "START_COMMIT_MISSING", detail: "gone" } });
     expect(failed.body).toMatchObject({ status: "FAILED", step_status: "FAILED", run_status: "FAILED" });

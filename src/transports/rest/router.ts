@@ -17,12 +17,12 @@ import {
   decodeClaim,
   decodeCompletion,
   decodeConflict,
+  decodeIntent,
   decodeMergeRef,
   decodePendingMerge,
   decodeSettingsUpdate,
   decodeTaskCreate,
   decodeTaskUpdate,
-  decodeWorkspace,
 } from "../contract/requests.ts";
 import { validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
@@ -135,7 +135,7 @@ const ROUTES: Route[] = [
   {
     method: "POST",
     pattern: /^\/attempts\/([^/]+)\/intents$/,
-    run: worker(async ({ deps, request, id }, caller) => json(200, await recordIntent(deps, caller, id, decodeWorkspace(await readJsonBody(request))))),
+    run: worker(async ({ deps, request, id }, caller) => json(200, await recordIntent(deps, caller, id, decodeIntent(await readJsonBody(request))))),
   },
   {
     method: "POST",

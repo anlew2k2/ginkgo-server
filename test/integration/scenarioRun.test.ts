@@ -84,7 +84,7 @@ describe("full run: plan, nodes, synthesis, next stage, DONE", () => {
     const task = await h.call("GET", `/tasks/${taskId}`, { token: a.user.token });
     expect(task.body).toMatchObject({ status: "DONE", reason: null, latest_run_id: runId, open_questions: [] });
     const result = await h.call("GET", `/runs/${runId}/result`, { token: a.user.token });
-    expect(result.body).toEqual({ run_id: runId, status: "DONE", result_md: "final result", branch: null });
+    expect(result.body).toEqual({ run_id: runId, status: "DONE", result_md: "final result", branches: [] });
     const again = await h.call("POST", `/tasks/${taskId}/start`, { token: a.user.token });
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe("INVALID_STATE");

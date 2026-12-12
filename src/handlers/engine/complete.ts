@@ -10,10 +10,11 @@ import { closeAttempt, storeCompletionResponse } from "../../repositories/attemp
 import type { Tx } from "../../repositories/db.ts";
 import { findStep, setStepStatus } from "../../repositories/graph.ts";
 import { insertEvent, insertExclusion, lockRun, setMergeFailures } from "../../repositories/runs.ts";
+import { listRunWorkspaces } from "../../repositories/workspaces.ts";
 import type { Effects, HandlerDeps, WorkerCaller } from "../context.ts";
 import { committedError, ok, transact } from "../transaction.ts";
 import { checkLease, leaseLost, lockOwnedAttempt } from "./attemptAccess.ts";
-import { applyStepOutcome, checkWorkspace } from "./completeStep.ts";
+import { applyStepOutcome, checkStepWorkspaces } from "./completeStep.ts";
 import { countMergeFailure } from "./failures.ts";
 import { failRun, settleRun } from "./runState.ts";
 
@@ -67,7 +68,9 @@ async function applyWhileCancelling(tx: Tx, run: RunRecord, step: StepRecord, bo
 }
 
 async function apply(tx: Tx, run: RunRecord, attempt: AttemptRecord, step: StepRecord | null, body: CompletionInput, effects: Effects): Promise<number | null> {
-  if (step !== null && isActive(run)) checkWorkspace(run, step, body);
+  // Only an active run applies workspaces, nodes or delivered branches; their run-state checks run here, before any write.
+  const workspaces = step !== null && isActive(run) ? await listRunWorkspaces(tx, run.run_id) : [];
+  if (step !== null && isActive(run)) checkStepWorkspaces(run, workspaces, step, body);
   await closeAttempt(tx, attempt.attempt_id, {
     status: body.outcome,
     workflowVersion: body.workflow_version,
@@ -84,7 +87,7 @@ async function apply(tx: Tx, run: RunRecord, attempt: AttemptRecord, step: StepR
     return null;
   }
   if (!isActive(run) || step.status !== "RUNNING") return null;
-  return applyStepOutcome({ tx, run, attempt, step, body, effects });
+  return applyStepOutcome({ tx, run, attempt, step, workspaces, body, effects });
 }
 
 export async function completeAttempt(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, body: CompletionInput): Promise<CompletionAck> {

@@ -126,12 +126,15 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
   tool("list_runs", "List the runs of a task, newest first (GET /tasks/{task_id}/runs).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
     listRuns(deps, user, asString(args["task_id"], "task_id")),
   );
-  tool("get_run", "Get a run with its stages, steps and attempts (GET /runs/{run_id}).", objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]), async (args) =>
-    getRun(deps, user, asString(args["run_id"], "run_id")),
+  tool(
+    "get_run",
+    "Get a run with its workspaces (one per repository), stages, steps and attempts (GET /runs/{run_id}).",
+    objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]),
+    async (args) => getRun(deps, user, asString(args["run_id"], "run_id")),
   );
   tool(
     "get_run_result",
-    "Get result.md of the run's last closed stage and the delivered branch (GET /runs/{run_id}/result).",
+    "Get result.md of the run's last closed stage and the delivered branches, one per changed repository (GET /runs/{run_id}/result).",
     objectSchema({ run_id: UUID_SCHEMA }, ["run_id"]),
     async (args) => getRunResult(deps, user, asString(args["run_id"], "run_id")),
   );

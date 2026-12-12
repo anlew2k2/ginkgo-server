@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { actors, claimStep, complete, startTask, WORKSPACE } from "../helpers/flow.ts";
+import { actors, claimStep, complete, recordIntent, startTask, WORKSPACES } from "../helpers/flow.ts";
 import { createHarness, type Harness } from "../helpers/harness.ts";
 
 describe("complete: idempotency, closing rules, shape rules and size", () => {
@@ -48,7 +48,7 @@ describe("complete: idempotency, closing rules, shape rules and size", () => {
     expect(both.status).toBe(400);
     const unknownField = await complete(h, a.worker.token, work.attempt_id, { outcome: "DONE", stage_result: "PASS", extra: true });
     expect(unknownField.status).toBe(400);
-    const noIntent = await complete(h, a.worker.token, work.attempt_id, { outcome: "DONE", stage_result: "PASS", workspace: WORKSPACE });
+    const noIntent = await complete(h, a.worker.token, work.attempt_id, { outcome: "DONE", stage_result: "PASS", workspaces: WORKSPACES });
     expect(noIntent.status).toBe(400);
     const beat = await h.call("POST", `/attempts/${work.attempt_id}/heartbeat`, { token: a.worker.token });
     expect(beat.status).toBe(200);
@@ -87,40 +87,41 @@ describe("complete: idempotency, closing rules, shape rules and size", () => {
     expect(task.text).toBe("# Build the thing\n\nDetails.");
   });
 
-  it("records intents: synthesis only, idempotent, last one wins, refused once a workspace exists", async () => {
+  it("records intents: synthesis only, idempotent, last one wins, refused once the run has workspaces", async () => {
     const a = await actors(h, "intents");
+    const w = a.worker.token;
     await startTask(h, a.user.token, "simple");
-    const plan = await claimStep(h, a.worker.token, "intake.plan");
-    const fromPlan = await h.call("POST", `/attempts/${plan.attempt_id}/intents`, { token: a.worker.token, body: WORKSPACE });
+    const plan = await claimStep(h, w, "intake.plan");
+    const fromPlan = await recordIntent(h, w, plan.attempt_id, WORKSPACES);
     expect(fromPlan.status).toBe(409);
-    await complete(h, a.worker.token, plan.attempt_id, { outcome: "DONE", nodes: [] });
-    const check = await claimStep(h, a.worker.token, "intake.check");
-    await complete(h, a.worker.token, check.attempt_id, { outcome: "NO_OP" });
-    const synthesis = await claimStep(h, a.worker.token, "intake.synthesis");
-    const bad = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, {
-      token: a.worker.token,
-      body: { ...WORKSPACE, integration_branch: "ginkgo/x" },
-    });
+    expect(fromPlan.body.error.code).toBe("INVALID_STATE");
+    await complete(h, w, plan.attempt_id, { outcome: "DONE", nodes: [] });
+    const check = await claimStep(h, w, "intake.check");
+    await complete(h, w, check.attempt_id, { outcome: "NO_OP" });
+    const synthesis = await claimStep(h, w, "intake.synthesis");
+    expect(synthesis.run).toMatchObject({ workspaces: [], intent: null });
+    const bad = await recordIntent(h, w, synthesis.attempt_id, [{ ...WORKSPACES[0], integration_branch: "ginkgo/x" }]);
     expect(bad.status).toBe(400);
-    const first = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token: a.worker.token, body: WORKSPACE });
-    const same = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token: a.worker.token, body: WORKSPACE });
+    const first = await recordIntent(h, w, synthesis.attempt_id, WORKSPACES);
+    const same = await recordIntent(h, w, synthesis.attempt_id, WORKSPACES);
     expect(same.body).toEqual(first.body);
-    expect(first.body).toMatchObject({ ...WORKSPACE, step_id: "intake.synthesis" });
-    const changed = { ...WORKSPACE, integration_branch: "feature/other" };
-    const last = await h.call("POST", `/attempts/${synthesis.attempt_id}/intents`, { token: a.worker.token, body: changed });
-    expect(last.body.integration_branch).toBe("feature/other");
-    const stale = await complete(h, a.worker.token, synthesis.attempt_id, { outcome: "DONE", stage_result: "PASS", workspace: WORKSPACE });
+    expect(first.body).toMatchObject({ workspaces: WORKSPACES, step_id: "intake.synthesis" });
+    const changed = [{ ...WORKSPACES[0], integration_branch: "feature/other" }];
+    const last = await recordIntent(h, w, synthesis.attempt_id, changed);
+    expect(last.body.workspaces[0].integration_branch).toBe("feature/other");
+    const stale = await complete(h, w, synthesis.attempt_id, { outcome: "DONE", stage_result: "PASS", workspaces: WORKSPACES });
     expect(stale.status).toBe(400);
-    const accepted = await complete(h, a.worker.token, synthesis.attempt_id, { outcome: "DONE", stage_result: "PASS", workspace: changed });
+    const accepted = await complete(h, w, synthesis.attempt_id, { outcome: "DONE", stage_result: "PASS", workspaces: changed });
     expect(accepted.status).toBe(200);
-    const next = await claimStep(h, a.worker.token, "build.plan");
-    expect(next.run.workspace).toEqual({ ...changed, integration_head: WORKSPACE.base_commit });
-    await complete(h, a.worker.token, next.attempt_id, { outcome: "DONE", nodes: [] });
-    const buildSynthesis = await claimStep(h, a.worker.token, "build.synthesis");
-    const refused = await h.call("POST", `/attempts/${buildSynthesis.attempt_id}/intents`, { token: a.worker.token, body: WORKSPACE });
+    const next = await claimStep(h, w, "build.plan");
+    expect(next.run.workspaces).toEqual([{ ...changed[0], integration_head: WORKSPACES[0]?.base_commit }]);
+    expect(next.run.intent).toBeNull();
+    await complete(h, w, next.attempt_id, { outcome: "DONE", nodes: [] });
+    const buildSynthesis = await claimStep(h, w, "build.synthesis");
+    const refused = await recordIntent(h, w, buildSynthesis.attempt_id, WORKSPACES);
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe("WORKSPACE_ALREADY_SET");
-    const twice = await complete(h, a.worker.token, buildSynthesis.attempt_id, { outcome: "DONE", stage_result: "PASS", workspace: WORKSPACE });
+    const twice = await complete(h, w, buildSynthesis.attempt_id, { outcome: "DONE", stage_result: "PASS", workspaces: WORKSPACES });
     expect(twice.status).toBe(409);
     expect(twice.body.error.code).toBe("WORKSPACE_ALREADY_SET");
   });

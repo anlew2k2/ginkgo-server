@@ -36,6 +36,7 @@ export async function openStage(tx: Db, runId: string, index: WorkflowIndex, sta
       instruction_step_id: step.id,
       depends_on: step.depends_on.map((dependency) => `${stage.id}.${dependency}`),
       writes_code: step.writes_code,
+      repository: null,
       actions: step.actions,
       content: null,
       resolves_step_id: null,

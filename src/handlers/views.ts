@@ -1,5 +1,5 @@
 // Response bodies of the contract (docs/openapi.yaml components.schemas), built from records.
-import type { AttemptRecord, QuestionRecord, RunRecord, SettingsRecord, StageRecord, StepRecord } from "../domain/entities.ts";
+import type { AttemptRecord, QuestionRecord, RunRecord, RunWorkspaceRecord, SettingsRecord, StageRecord, StepRecord } from "../domain/entities.ts";
 import type { LimitsInput, UsageInput } from "../domain/requests.ts";
 import type {
   AttemptKind,
@@ -55,7 +55,7 @@ export interface RunBody {
   workflow_version: string;
   workflow_hash: string;
   limits: LimitsInput;
-  workspace: RunWorkspaceView | null;
+  workspaces: RunWorkspaceView[];
   started_at: string;
   finished_at: string | null;
 }
@@ -67,6 +67,7 @@ export interface StepBody {
   status: StepStatus;
   depends_on: string[];
   writes_code: boolean;
+  repository: string | null;
   actions: string[];
   merge_state: MergeStateName;
   failed_attempts: number;
@@ -132,12 +133,18 @@ export function taskBody(view: TaskView, openQuestions: readonly QuestionRecord[
   };
 }
 
-export function workspaceView(run: RunRecord): RunWorkspaceView | null {
-  if (run.workspace === null || run.integration_head === null) return null;
-  return { ...run.workspace, integration_head: run.integration_head };
+/** The contract's `RunWorkspace`; callers pass the rows in `position` order. */
+export function workspaceView(workspace: RunWorkspaceRecord): RunWorkspaceView {
+  return {
+    repository: workspace.repository,
+    base_branch: workspace.base_branch,
+    base_commit: workspace.base_commit,
+    integration_branch: workspace.integration_branch,
+    integration_head: workspace.integration_head,
+  };
 }
 
-export function runBody(run: RunRecord): RunBody {
+export function runBody(run: RunRecord, workspaces: readonly RunWorkspaceRecord[]): RunBody {
   return {
     run_id: run.run_id,
     task_id: run.task_id,
@@ -147,7 +154,7 @@ export function runBody(run: RunRecord): RunBody {
     workflow_version: run.workflow_version,
     workflow_hash: run.workflow_hash,
     limits: { ...run.limits },
-    workspace: workspaceView(run),
+    workspaces: workspaces.map(workspaceView),
     started_at: run.started_at.toISOString(),
     finished_at: run.finished_at?.toISOString() ?? null,
   };
@@ -161,6 +168,7 @@ export function stepBody(step: StepRecord): StepBody {
     status: step.status,
     depends_on: [...step.depends_on],
     writes_code: step.writes_code,
+    repository: step.repository,
     actions: [...step.actions],
     merge_state: step.merge_state,
     failed_attempts: step.failed_attempts,
@@ -186,13 +194,14 @@ export function attemptBody(attempt: AttemptRecord): AttemptBody {
 
 export function runDetailBody(
   run: RunRecord,
+  workspaces: readonly RunWorkspaceRecord[],
   stages: readonly StageRecord[],
   steps: readonly StepRecord[],
   attempts: readonly AttemptRecord[],
   openQuestions: readonly QuestionRecord[],
 ): RunDetailBody {
   return {
-    ...runBody(run),
+    ...runBody(run, workspaces),
     stages: stages.map((stage) => ({
       stage_id: stage.stage_id,
       index: stage.stage_index,

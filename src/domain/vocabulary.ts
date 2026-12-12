@@ -14,7 +14,7 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["DONE", "FAILED", "CANCELLED"];
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["RUNNING", "WAITING_FOR_HITL", "CANCELLING"];
 
-export const STAGE_STATUSES = ["PENDING", "RUNNING", "PASS", "NO_OP", "FAILED", "CANCELLED"] as const;
+export const STAGE_STATUSES = ["RUNNING", "PASS", "NO_OP", "FAILED", "CANCELLED"] as const;
 export type StageStatus = (typeof STAGE_STATUSES)[number];
 
 export const STEP_STATUSES = ["PENDING", "READY", "RUNNING", "WAITING_FOR_HITL", "DONE", "NO_OP", "FAILED", "CANCELLED"] as const;

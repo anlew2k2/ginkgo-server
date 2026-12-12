@@ -1,5 +1,6 @@
--- Ginkgo server schema, version 1 (docs/protocol.md, docs/openapi.yaml). Append-only after the first release:
--- add a new version file, never edit a released one. Enum values are CHECK constraints that mirror src/domain.
+-- Ginkgo server schema, version 1 (docs/protocol.md, docs/openapi.yaml). Edited in place for API 2.0 (multi-repository
+-- runs, protocol §14) because nothing was released. Append-only after the first release: add a new version file, never
+-- edit a released one. Enum values are CHECK constraints that mirror src/domain.
 
 CREATE TABLE users (
   user_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -69,19 +70,12 @@ CREATE TABLE runs (
   replans_used integer NOT NULL DEFAULT 0 CHECK (replans_used >= 0),
   merge_failures integer NOT NULL DEFAULT 0 CHECK (merge_failures >= 0),
   next_ordinal integer NOT NULL DEFAULT 0 CHECK (next_ordinal >= 0),
-  -- {repository, base_branch, base_commit, integration_branch}; set once by a synthesis (G1).
-  workspace jsonb,
-  integration_head text CHECK (integration_head ~ '^[0-9a-f]{40}$'),
-  -- {step_id, repository, base_branch, base_commit, integration_branch, recorded_at}; latest intent wins.
+  -- {step_id, recorded_at, workspaces: [{repository, base_branch, base_commit, integration_branch}]}; latest intent
+  -- wins while the run has no run_workspaces rows; cleared when they are set (G1, MR3).
   intent jsonb,
-  -- {step_id, head, base} between pending-merge and merged (G3).
-  pending_merge jsonb,
-  -- {repository, branch, commit} from the last stage's synthesis (G7).
-  branch_delivered jsonb,
   started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   finished_at timestamptz,
   FOREIGN KEY (workflow_slug, workflow_version) REFERENCES workflow_versions (slug, version),
-  CHECK ((workspace IS NULL) = (integration_head IS NULL)),
   CHECK ((status IN ('DONE', 'FAILED', 'CANCELLED')) = (finished_at IS NOT NULL))
 );
 -- A task has at most one non-terminal run (O10).
@@ -89,11 +83,30 @@ CREATE UNIQUE INDEX runs_one_active_per_task ON runs (task_id) WHERE status IN (
 CREATE INDEX runs_task_started ON runs (task_id, started_at DESC, run_id DESC);
 CREATE INDEX runs_running ON runs (started_at) WHERE status = 'RUNNING';
 
+-- The repositories of a run (MR1, MR10): set once by a synthesis; one integration branch name for all rows (checked by
+-- the server). Written only under the lock of the runs row (protocol §13).
+CREATE TABLE run_workspaces (
+  run_id uuid NOT NULL REFERENCES runs (run_id),
+  repository text NOT NULL CHECK (length(repository) BETWEEN 1 AND 1024),
+  position integer NOT NULL CHECK (position BETWEEN 0 AND 19),
+  base_branch text NOT NULL CHECK (length(base_branch) BETWEEN 1 AND 255),
+  base_commit text NOT NULL CHECK (base_commit ~ '^[0-9a-f]{40}$'),
+  integration_branch text NOT NULL CHECK (length(integration_branch) BETWEEN 1 AND 255),
+  integration_head text NOT NULL CHECK (integration_head ~ '^[0-9a-f]{40}$'),
+  -- {step_id, head, base} between pending-merge and merged (G3, MR5).
+  pending_merge jsonb,
+  -- Integration head verified on origin by the last stage's synthesis (G7, MR7).
+  delivered_commit text CHECK (delivered_commit ~ '^[0-9a-f]{40}$'),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (run_id, repository),
+  UNIQUE (run_id, position)
+);
+
 CREATE TABLE stages (
   run_id uuid NOT NULL REFERENCES runs (run_id),
   stage_index integer NOT NULL CHECK (stage_index >= 0),
   stage_id text NOT NULL CHECK (stage_id ~ '^[a-z][a-z0-9-]{0,31}$'),
-  status text NOT NULL CHECK (status IN ('PENDING', 'RUNNING', 'PASS', 'NO_OP', 'FAILED', 'CANCELLED')),
+  status text NOT NULL CHECK (status IN ('RUNNING', 'PASS', 'NO_OP', 'FAILED', 'CANCELLED')),
   result_md text,
   opened_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   closed_at timestamptz,
@@ -112,6 +125,9 @@ CREATE TABLE steps (
   instruction_step_id text,
   depends_on text[] NOT NULL DEFAULT '{}',
   writes_code boolean NOT NULL DEFAULT false,
+  -- The repository a code-writing step changes (MR4); null for steps that do not write code, and for a declared
+  -- code-writing step until its first claim in a single-repository run.
+  repository text,
   actions text[] NOT NULL DEFAULT '{}',
   content text,
   status text NOT NULL CHECK (status IN ('PENDING', 'READY', 'RUNNING', 'WAITING_FOR_HITL', 'DONE', 'NO_OP', 'FAILED', 'CANCELLED')),
@@ -129,7 +145,10 @@ CREATE TABLE steps (
   UNIQUE (run_id, ordinal),
   FOREIGN KEY (run_id, stage_index) REFERENCES stages (run_id, stage_index),
   FOREIGN KEY (run_id, resolves_step_id) REFERENCES steps (run_id, step_id),
+  FOREIGN KEY (run_id, repository) REFERENCES run_workspaces (run_id, repository),
   CHECK ((type = 'resolve') = (resolves_step_id IS NOT NULL)),
+  CHECK (repository IS NULL OR writes_code),
+  CHECK (merge_state = 'NONE' OR repository IS NOT NULL),
   CHECK (merge_state = 'NONE' OR (head_commit IS NOT NULL AND branch IS NOT NULL AND merge_queued_at IS NOT NULL))
 );
 CREATE INDEX steps_ready ON steps (run_id, stage_index, ordinal) WHERE status = 'READY';

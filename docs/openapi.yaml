@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Ginkgo server API
-  version: "1.0"
+  version: "2.0"
   description: |
     Contract between `ginkgo-server`, its users (REST and MCP) and `ginkgo-worker`.
     Spec: `adrs/harness-sdlc/personal-agentic-software-factory/v3/` (operations.md, workflows.md, decisions.md).
@@ -17,7 +17,13 @@ info:
     - Worker operations return `400 INVALID_REQUEST` for a missing or malformed `X-WORKER-VERSION` or path id.
     - The server trusts worker decisions (A1). It validates only request shape and the state machine.
     - Step keys are `<stage_id>.<local_id>` and unique within a run. Engine-generated keys:
-      replan synthesis `<stage>.<synthesis-id>-<r>`, merge conflict `<stage>.<node>.resolve-<n>`.
+      replan synthesis `<stage>.<synthesis-id>-<r>` (`r` counts replans of the whole run), merge conflict
+      `<stage>.<node>.resolve-<n>`.
+    - A run's workspace is a set of repositories (`workspaces`, MR1): one entry per repository, all sharing one
+      integration branch name. A run without code changes has an empty set; a single-repository run is a set of one.
+      Every code-writing step targets exactly one repository of the set (`repository`, MR4).
+    - API 2.0 replaces the single-repository shapes of 1.0 (`workspace`, `git.branch_delivered`, `RunResult.branch`);
+      a worker refuses a server of another major version (C4).
 servers:
   - url: /api/v1
 tags:
@@ -47,7 +53,10 @@ paths:
     get:
       tags: [user]
       operationId: listWorkflows
-      summary: Workflows a task can choose (WF11). Description is the first paragraph of README.md of `current`.
+      summary: |
+        Workflows a task can choose (WF11). Description is the first paragraph of README.md of `current`, so the server
+        loads `current` of every workflow (protocol.md §1); when the site is unreachable and a `current` version is not
+        cached yet: 503 WORKFLOWS_UNAVAILABLE.
       responses:
         "200":
           description: OK
@@ -293,7 +302,7 @@ paths:
     get:
       tags: [user]
       operationId: getRunResult
-      summary: result.md of the last closed synthesis, and the delivered branch if any.
+      summary: result.md of the last closed synthesis, and the branches delivered by the last stage (one per changed repository).
       responses:
         "200":
           description: OK
@@ -425,14 +434,17 @@ paths:
       tags: [worker]
       operationId: recordIntent
       summary: |
-        Record the intent to create the integration branch before pushing it (G1). STEP attempts of a synthesis only,
-        while the run has no workspace. A later intent from any synthesis of the run replaces the earlier one (last one
-        wins); repeating the same intent is idempotent. A run that already has a workspace returns 409 WORKSPACE_ALREADY_SET.
+        Record the intent to create the integration branch in every repository of the set before pushing any of them
+        (G1, MR3). The body is the whole set with resolved base commits. STEP attempts of a synthesis only, while the
+        run has no workspaces. A later intent from any synthesis of the run replaces the earlier one (last one wins);
+        repeating the same intent from the same step is idempotent. 400 INVALID_REQUEST when a repository appears twice,
+        the entries name different integration branches, or the integration branch is under `ginkgo/`. A run that
+        already has workspaces returns 409 WORKSPACE_ALREADY_SET.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WorkspaceRequest" }
+            schema: { $ref: "#/components/schemas/IntentRequest" }
       responses:
         "200":
           description: Intent recorded
@@ -452,8 +464,9 @@ paths:
       tags: [worker]
       operationId: recordPendingMerge
       summary: |
-        MERGE attempts only (G3). Compare-and-set: requires `integration_head == base`, else 409
-        INTEGRATION_HEAD_MISMATCH. Stores the run's `pending_merge`. The step must have `merge_state: PENDING`.
+        MERGE attempts only (G3, MR5). The server takes the repository from the step. Compare-and-set: requires that
+        repository's `integration_head == base`, else 409 INTEGRATION_HEAD_MISMATCH. Stores that repository's
+        `pending_merge`. The step must have `merge_state: PENDING`.
       requestBody:
         required: true
         content:
@@ -485,9 +498,9 @@ paths:
       tags: [worker]
       operationId: recordMerged
       summary: |
-        MERGE attempts only (G3). Requires `pending_merge == {step_id, head}`, else 409 INTEGRATION_HEAD_MISMATCH.
-        Sets `integration_head = head`, clears `pending_merge`, marks the step MERGED and recomputes readiness.
-        Repeating the call after success is idempotent.
+        MERGE attempts only (G3, MR5). Requires `pending_merge == {step_id, head}` in the step's repository, else 409
+        INTEGRATION_HEAD_MISMATCH. Sets that repository's `integration_head = head`, clears its `pending_merge`, marks
+        the step MERGED and recomputes readiness. Repeating the call after success is idempotent.
       requestBody:
         required: true
         content:
@@ -512,10 +525,11 @@ paths:
       tags: [worker]
       operationId: adoptMerge
       summary: |
-        MERGE attempts only (G3). The worker found origin already holding a merge of `step_id` at `head`
-        (origin equals `pending_merge.head`, or is a valid two-parent merge; the worker checks, the server trusts).
-        Same effect as `merged`, without requiring `pending_merge`. The step must be `merge_state: PENDING`;
-        a replay (step already MERGED at `integration_head == head`) returns the current state.
+        MERGE attempts only (G3, MR5). The worker found the integration branch of the step's repository on origin
+        already holding a merge of `step_id` at `head` (origin equals that repository's `pending_merge.head`, or is a
+        valid two-parent merge; the worker checks, the server trusts). Same effect as `merged`, without requiring
+        `pending_merge`. The step must be `merge_state: PENDING`; a replay (step already MERGED and the repository's
+        `integration_head == head`) returns the current state.
       requestBody:
         required: true
         content:
@@ -540,10 +554,11 @@ paths:
       tags: [worker]
       operationId: recordConflict
       summary: |
-        MERGE attempts only (G4). Creates RESOLVE step `<stage>.<node>.resolve-<n>` (`writes_code: true`, no
-        `depends_on`), adds it to the `depends_on` of not-yet-started dependents of the conflicted step, sets the conflicted step
-        to `merge_state: CONFLICT`, and clears `pending_merge` if it pointed at that step. A replay (step already
-        CONFLICT) returns the existing latest resolve step.
+        MERGE attempts only (G4, MR4). Creates RESOLVE step `<stage>.<node>.resolve-<n>` (`writes_code: true`, no
+        `depends_on`, the `repository` of the conflicted step), adds it to the `depends_on` of not-yet-started
+        dependents of the conflicted step (the original dependency stays, C11), sets the conflicted step to
+        `merge_state: CONFLICT`, and clears its repository's `pending_merge` if it pointed at that step. A replay (step
+        already CONFLICT) returns the existing latest resolve step.
       requestBody:
         required: true
         content:
@@ -702,7 +717,10 @@ components:
       enum: [TODO, IN_PROGRESS, WAITING_FOR_HITL, CANCELLING, DONE, FAILED, CANCELLED]
       description: Derived from the newest run; never stored (K2).
     RunStatus: { type: string, enum: [RUNNING, WAITING_FOR_HITL, CANCELLING, DONE, FAILED, CANCELLED] }
-    StageStatus: { type: string, enum: [PENDING, RUNNING, PASS, NO_OP, FAILED, CANCELLED] }
+    StageStatus:
+      type: string
+      enum: [RUNNING, PASS, NO_OP, FAILED, CANCELLED]
+      description: A stage is created RUNNING when it opens; there is no pending stage.
     StepStatus:
       type: string
       enum: [PENDING, READY, RUNNING, WAITING_FOR_HITL, DONE, NO_OP, FAILED, CANCELLED]
@@ -768,7 +786,7 @@ components:
       type: object
       required: [api_version, server_commit, workflows_url]
       properties:
-        api_version: { type: string, pattern: "^[0-9]+\\.[0-9]+$", examples: ["1.0"] }
+        api_version: { type: string, pattern: "^[0-9]+\\.[0-9]+$", examples: ["2.0"] }
         server_commit: { type: string }
         workflows_url: { type: string, format: uri, description: "Base URL of the published ginkgo-workflows site, without trailing slash" }
 
@@ -849,11 +867,18 @@ components:
         step_timeout_minutes: { type: integer, minimum: 1, maximum: 1440 }
         notify_webhook_url: { type: [string, "null"], format: uri, pattern: "^https?://" }
 
+    Repository:
+      type: string
+      minLength: 1
+      maxLength: 1024
+      description: |
+        A repository as the synthesis chose it: its `origin` URL, or a name the worker resolves to a checkout in its
+        workspaces (C18). It identifies the repository within the run and is compared byte for byte.
     Workspace:
       type: object
       required: [repository, base_branch, base_commit, integration_branch]
       properties:
-        repository: { type: string, minLength: 1, maxLength: 1024, description: Git remote URL or a name the worker resolves in its workspaces }
+        repository: { $ref: "#/components/schemas/Repository" }
         base_branch: { type: string, minLength: 1, maxLength: 255 }
         base_commit: { $ref: "#/components/schemas/CommitSha" }
         integration_branch: { type: string, minLength: 1, maxLength: 255, description: Never under `ginkgo/` }
@@ -861,6 +886,21 @@ components:
       allOf:
         - $ref: "#/components/schemas/Workspace"
       unevaluatedProperties: false
+    WorkspaceSet:
+      type: array
+      minItems: 1
+      maxItems: 20
+      description: |
+        The repositories of a run (MR1). Rules the server checks (400 INVALID_REQUEST): every `repository` appears once,
+        and every entry has the same `integration_branch`, never under `ginkgo/`. The order is kept and is the order of
+        `workspaces` everywhere else.
+      items: { $ref: "#/components/schemas/WorkspaceRequest" }
+    IntentRequest:
+      type: object
+      additionalProperties: false
+      required: [workspaces]
+      properties:
+        workspaces: { $ref: "#/components/schemas/WorkspaceSet" }
     RunWorkspace:
       allOf:
         - $ref: "#/components/schemas/Workspace"
@@ -869,13 +909,16 @@ components:
           properties:
             integration_head: { $ref: "#/components/schemas/CommitSha" }
     Intent:
-      allOf:
-        - $ref: "#/components/schemas/Workspace"
-        - type: object
-          required: [step_id, recorded_at]
-          properties:
-            step_id: { $ref: "#/components/schemas/StepKey" }
-            recorded_at: { type: string, format: date-time }
+      type: object
+      required: [step_id, recorded_at, workspaces]
+      properties:
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        recorded_at: { type: string, format: date-time }
+        workspaces:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: "#/components/schemas/Workspace" }
 
     PendingMerge:
       type: object
@@ -898,33 +941,50 @@ components:
         step_id: { $ref: "#/components/schemas/StepKey" }
         branch: { type: string, description: "`ginkgo/<run_id>/<step_id>`" }
         head_commit: { $ref: "#/components/schemas/CommitSha" }
-    MergeState:
+    MergeRepository:
       type: object
-      required: [integration_head, pending_merge, pending]
+      required: [repository, integration_branch, integration_head, pending_merge, pending]
       properties:
+        repository: { $ref: "#/components/schemas/Repository" }
+        integration_branch: { type: string, minLength: 1, maxLength: 255 }
         integration_head: { $ref: "#/components/schemas/CommitSha" }
         pending_merge: { oneOf: [{ $ref: "#/components/schemas/PendingMerge" }, { type: "null" }] }
         pending:
           type: array
-          description: Steps waiting to merge, oldest first
+          maxItems: 20
+          description: Steps of this repository waiting to merge, oldest first (merge_queued_at, then ordinal); at most 20.
           items: { $ref: "#/components/schemas/PendingStep" }
+    MergeState:
+      type: object
+      required: [repositories]
+      description: Merge state of the run, one entry per repository of `workspaces`, in the same order (MR5).
+      properties:
+        repositories:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: "#/components/schemas/MergeRepository" }
 
     ClaimRun:
       type: object
-      required: [run_id, task_id, workflow_slug, workflow_version, workflow_hash, workspace, intent]
+      required: [run_id, task_id, workflow_slug, workflow_version, workflow_hash, workspaces, intent]
       properties:
         run_id: { $ref: "#/components/schemas/Uuid" }
         task_id: { $ref: "#/components/schemas/Uuid" }
         workflow_slug: { $ref: "#/components/schemas/Slug" }
         workflow_version: { $ref: "#/components/schemas/WorkflowVersion" }
         workflow_hash: { $ref: "#/components/schemas/WorkflowHash" }
-        workspace: { oneOf: [{ $ref: "#/components/schemas/RunWorkspace" }, { type: "null" }] }
+        workspaces:
+          type: array
+          maxItems: 20
+          description: The run's repositories with their integration heads; empty until a synthesis set them (MR1).
+          items: { $ref: "#/components/schemas/RunWorkspace" }
         intent:
           oneOf: [{ $ref: "#/components/schemas/Intent" }, { type: "null" }]
-          description: Latest integration-branch intent while the run has no workspace (G1 recovery); null otherwise.
+          description: Latest integration-branch intent (the whole set) while the run has no workspaces (G1 recovery, MR3); null otherwise.
     ClaimStep:
       type: object
-      required: [step_id, stage_id, stage_index, stage_count, local_id, type, source, instruction_step_id, depends_on, writes_code, actions, content, start_commit, resolves]
+      required: [step_id, stage_id, stage_index, stage_count, local_id, type, source, instruction_step_id, depends_on, writes_code, repository, actions, content, start_commit, resolves]
       properties:
         step_id: { $ref: "#/components/schemas/StepKey" }
         stage_id: { type: string }
@@ -940,13 +1000,19 @@ components:
           type: array
           items: { $ref: "#/components/schemas/StepKey" }
         writes_code: { type: boolean }
+        repository:
+          oneOf: [{ $ref: "#/components/schemas/Repository" }, { type: "null" }]
+          description: |
+            The repository a code-writing step changes (MR4): the node's `repository`; for RESOLVE, the conflicted step's;
+            for a declared code-writing step, the run's only repository when the run has exactly one. Null when the step
+            does not write code, or when a declared code-writing step runs in a run with zero or several repositories.
         actions:
           type: array
           items: { $ref: "#/components/schemas/ActionId" }
         content: { type: [string, "null"], description: Instruction of a plan-generated node; null otherwise }
         start_commit:
           oneOf: [{ $ref: "#/components/schemas/CommitSha" }, { type: "null" }]
-          description: Set at the first claim of a code-writing step from integration_head and reused by every attempt; null when the step does not write code or the run has no workspace.
+          description: Set at the first claim of a code-writing step from the integration_head of its repository and reused by every attempt; null when the step has no repository.
         resolves:
           oneOf: [{ $ref: "#/components/schemas/PendingStep" }, { type: "null" }]
           description: For RESOLVE steps, the conflicted step's branch and head.
@@ -992,6 +1058,12 @@ components:
           items: { type: string, pattern: "^[a-z][a-z0-9.-]{0,127}$" }
           default: []
         writes_code: { type: boolean, default: false }
+        repository:
+          allOf: [{ $ref: "#/components/schemas/Repository" }]
+          description: |
+            Required when `writes_code` is true and forbidden otherwise (MR4); it must name a repository of the run's
+            `workspaces`, or of the `workspaces` sent in the same completion. The server checks these rules after the
+            schema: 400 INVALID_REQUEST.
         actions:
           type: array
           items: { $ref: "#/components/schemas/ActionId" }
@@ -1011,8 +1083,8 @@ components:
       additionalProperties: false
       required: [repository, branch, commit]
       properties:
-        repository: { type: string }
-        branch: { type: string }
+        repository: { $ref: "#/components/schemas/Repository" }
+        branch: { type: string, minLength: 1, maxLength: 255, description: The run's integration branch }
         commit: { $ref: "#/components/schemas/CommitSha" }
     Completion:
       type: object
@@ -1024,9 +1096,12 @@ components:
         - STEP synthesis DONE: either `nodes` (replan: nodes with source REPLAN plus a new synthesis) or `stage_result`
           (closes the stage; the next stage's declared steps are created; the last stage closing makes the run DONE).
           Outcome NO_OP on a synthesis closes the stage with NO_OP.
-        - `workspace` only on a synthesis, at most once per run, and only after `intents`.
+        - `workspaces` only on a synthesis, at most once per run, equal to the intent this step recorded (same entries,
+          same order).
+        - Node `repository`: required iff `writes_code`; names a repository of the run or of this completion's `workspaces`.
         - `git.head_commit` on code-writing steps; a head different from `start_commit` sets `merge_state: PENDING`.
-        - `git.branch_delivered` on the last stage's synthesis records BRANCH_DELIVERED.
+        - `git.branches_delivered` on the last stage's synthesis records each repository's delivered commit and the run
+          reason BRANCH_DELIVERED.
         - NEEDS_HUMAN opens one question whose body is `result_md`.
         - MERGE attempts send DONE (no pending merges left in this attempt) or FAILED.
       properties:
@@ -1043,13 +1118,21 @@ components:
           maxItems: 200
           items: { $ref: "#/components/schemas/Node" }
         stage_result: { type: string, enum: [PASS, NO_OP] }
-        workspace: { $ref: "#/components/schemas/WorkspaceRequest" }
+        workspaces: { $ref: "#/components/schemas/WorkspaceSet" }
         git:
           type: object
           additionalProperties: false
           properties:
             head_commit: { $ref: "#/components/schemas/CommitSha" }
-            branch_delivered: { $ref: "#/components/schemas/BranchDelivered" }
+            branches_delivered:
+              type: array
+              minItems: 1
+              maxItems: 20
+              description: |
+                G7, MR7: one entry per repository whose integration head moved past its base commit, each verified with
+                `ls-remote`. Synthesis only. 400 INVALID_REQUEST when a repository is not one of the run's, appears
+                twice, or `branch` differs from the run's integration branch.
+              items: { $ref: "#/components/schemas/BranchDelivered" }
         usage: { $ref: "#/components/schemas/Usage" }
         workflow_version: { $ref: "#/components/schemas/WorkflowVersion" }
         result_md: { type: string, description: May be empty for FAILED and CANCELLED }
@@ -1065,7 +1148,7 @@ components:
 
     Run:
       type: object
-      required: [run_id, task_id, status, reason, workflow_slug, workflow_version, workflow_hash, limits, workspace, started_at, finished_at]
+      required: [run_id, task_id, status, reason, workflow_slug, workflow_version, workflow_hash, limits, workspaces, started_at, finished_at]
       properties:
         run_id: { $ref: "#/components/schemas/Uuid" }
         task_id: { $ref: "#/components/schemas/Uuid" }
@@ -1075,7 +1158,11 @@ components:
         workflow_version: { $ref: "#/components/schemas/WorkflowVersion" }
         workflow_hash: { $ref: "#/components/schemas/WorkflowHash" }
         limits: { $ref: "#/components/schemas/Limits" }
-        workspace: { oneOf: [{ $ref: "#/components/schemas/RunWorkspace" }, { type: "null" }] }
+        workspaces:
+          type: array
+          maxItems: 20
+          description: The run's repositories in declaration order; empty when the run has none (MR1).
+          items: { $ref: "#/components/schemas/RunWorkspace" }
         started_at: { type: string, format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
     Attempt:
@@ -1102,7 +1189,7 @@ components:
         finished_at: { type: [string, "null"], format: date-time }
     Step:
       type: object
-      required: [step_id, type, source, status, depends_on, writes_code, actions, merge_state, failed_attempts, head_commit]
+      required: [step_id, type, source, status, depends_on, writes_code, repository, actions, merge_state, failed_attempts, head_commit]
       properties:
         step_id: { $ref: "#/components/schemas/StepKey" }
         type: { $ref: "#/components/schemas/StepType" }
@@ -1112,6 +1199,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/StepKey" }
         writes_code: { type: boolean }
+        repository: { oneOf: [{ $ref: "#/components/schemas/Repository" }, { type: "null" }], description: The repository a code-writing step changes (MR4) }
         actions:
           type: array
           items: { $ref: "#/components/schemas/ActionId" }
@@ -1146,9 +1234,12 @@ components:
               items: { $ref: "#/components/schemas/Question" }
     RunResult:
       type: object
-      required: [run_id, status, result_md, branch]
+      required: [run_id, status, result_md, branches]
       properties:
         run_id: { $ref: "#/components/schemas/Uuid" }
         status: { $ref: "#/components/schemas/RunStatus" }
         result_md: { type: [string, "null"], description: result.md of the last closed synthesis; null before any stage closed }
-        branch: { oneOf: [{ $ref: "#/components/schemas/BranchDelivered" }, { type: "null" }] }
+        branches:
+          type: array
+          description: Branches the last stage delivered, one per changed repository in `workspaces` order; empty when none (MR7).
+          items: { $ref: "#/components/schemas/BranchDelivered" }

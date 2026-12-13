@@ -1,6 +1,6 @@
 # Ginkgo server protocol semantics
 
-Companion to `openapi.yaml` (API 3.0). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
+Companion to `openapi.yaml` (API 3.1). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
 
 The server does no Git operation and has no notion of repository, branch or commit (NG2). Branches, commits, pushes and pull requests, when a task needs them, are the agent's work as the workflow instructs; the evidence is in `result.md`.
 
@@ -66,23 +66,29 @@ Its hash is `sha256:74b03859c40fa29d9596a87bb34f6ba21749578ffc4243434e2b413d5999
 | Entity | Statuses |
 | --- | --- |
 | Task (derived) | no run: `TODO`; else from the newest run: `RUNNING`→`IN_PROGRESS`, other run statuses map by name |
-| Run | `RUNNING`, `WAITING_FOR_HITL`, `CANCELLING`, `DONE`, `FAILED`, `CANCELLED` |
+| Run | `RUNNING`, `WAITING_FOR_HITL`, `WAITING_FOR_DEPS`, `CANCELLING`, `DONE`, `FAILED`, `CANCELLED` |
 | Stage | `RUNNING`, `PASS`, `NO_OP`, `FAILED`, `CANCELLED` (a stage is created `RUNNING` when it opens) |
 | Step | `PENDING`, `READY`, `RUNNING`, `WAITING_FOR_HITL`, `DONE`, `NO_OP`, `FAILED`, `CANCELLED` |
 | Attempt | `RUNNING`, `DONE`, `NO_OP`, `NEEDS_HUMAN`, `FAILED`, `CANCELLED`, `LEASE_LOST` |
 
-Terminal runs: `DONE`, `FAILED`, `CANCELLED`. A task has at most one non-terminal run.
+Terminal runs: `DONE`, `FAILED`, `CANCELLED`. A task has at most one non-terminal run (`RUNNING`, `WAITING_FOR_HITL`, `WAITING_FOR_DEPS`, `CANCELLING`).
 
-Run status refresh (after every change to a non-terminal, non-cancelling run): `WAITING_FOR_HITL` when no step is `READY` or `RUNNING` and at least one question is open; otherwise `RUNNING`.
+Run status refresh (after every change to a non-terminal, non-cancelling, non-`WAITING_FOR_DEPS` run): `WAITING_FOR_HITL` when no step is `READY` or `RUNNING` and at least one question is open; otherwise `RUNNING`.
 
-Run `reason`: `STEP_ATTEMPTS_EXHAUSTED`, `STEP_BLOCKED` (NG11) or `CANCELLED_BY_USER`. Task `reason`: run `reason` if set; `WAITING_FOR_ANSWER` when waiting; otherwise null.
+Run `reason`: `STEP_ATTEMPTS_EXHAUSTED`, `STEP_BLOCKED` (NG11), `CANCELLED_BY_USER`, or `DEPENDENCY_FAILED` (FD4). Task `reason`: run `reason` if set; `WAITING_FOR_ANSWER` when waiting for HITL; `WAITING_FOR_DEPENDENCIES` when the run is `WAITING_FOR_DEPS`; otherwise null.
 
-## 4. Starting a run (O10, O11, WF5)
+## 3b. Task dependencies (FD3, FD4)
+
+A task may list `depends_on` (uuid[], max 32; empty = none). On create/update: every id must be another task of the same user; no self-reference; the user's task graph must stay acyclic (`400 INVALID_REQUEST`). Optional `size` (`S`/`M`/`L`/`XL`) is client metadata only.
+
+When a dependency task's newest run becomes `DONE`, `FAILED` or `CANCELLED`, the server re-evaluates every active run that lists it in `depends_on` and is `WAITING_FOR_DEPS` (promote to `RUNNING` + open stage 0, or fail with `DEPENDENCY_FAILED`).
+
+## 4. Starting a run (O10, O11, WF5, FD4)
 
 `POST /tasks/{id}/start` from `TODO`, `FAILED`, `CANCELLED`:
 1. Resolve `current` of the task's workflow from the registry and load the version (section 1).
 2. Insert the run with the pinned slug, version, hash and the caller's limits (`step_attempts`, `max_plan_steps`, `max_replans`, `step_timeout_minutes`).
-3. Open stage 0 (section 6).
+3. Inspect each `depends_on` task's newest run: if any is `FAILED` or `CANCELLED`, set this run `FAILED` / `DEPENDENCY_FAILED` and stop. If any is missing or not `DONE`, set status `WAITING_FOR_DEPS` (no stage opened, not claimable). Otherwise open stage 0 as `RUNNING` (section 6).
 
 ## 5. Leases and lazy expiry (S7, W8)
 

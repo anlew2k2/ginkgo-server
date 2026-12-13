@@ -1,6 +1,18 @@
 // Records as the repositories return them. Timestamps are Date values from database time.
 import type { LimitsInput, UsageInput } from "./requests.ts";
-import type { AttemptStatus, FailureCause, Priority, ReleasedBy, RunReason, RunStatus, StageStatus, StepSource, StepStatus, StepType } from "./vocabulary.ts";
+import type {
+  AttemptStatus,
+  FailureCause,
+  Priority,
+  ReleasedBy,
+  RunReason,
+  RunStatus,
+  StageStatus,
+  StepSource,
+  StepStatus,
+  StepType,
+  TaskSize,
+} from "./vocabulary.ts";
 
 export interface UserRecord {
   user_id: string;
@@ -26,6 +38,8 @@ export interface TaskRecord {
   content: string;
   priority: Priority;
   workflow_slug: string;
+  depends_on: string[];
+  size: TaskSize | null;
   created_at: Date;
   updated_at: Date;
 }

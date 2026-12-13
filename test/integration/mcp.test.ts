@@ -51,6 +51,7 @@ describe("MCP over /mcp", () => {
       "answer_questions",
       "cancel_task",
       "create_task",
+      "get_breakdown_guide",
       "get_run",
       "get_run_result",
       "get_settings",
@@ -118,7 +119,8 @@ describe("schema version guard", () => {
     const h = await createHarness();
     try {
       const user = await h.createUser("schema");
-      await h.db.sql`update schema_migrations set version = 99`;
+      await h.db.sql`delete from schema_migrations`;
+      await h.db.sql`insert into schema_migrations (version, name) values (99, 'fake')`;
       const workflows = await h.call("GET", "/workflows", { token: user.token });
       expect(workflows.status).toBe(503);
       expect(workflows.body.error.code).toBe("SCHEMA_MISMATCH");

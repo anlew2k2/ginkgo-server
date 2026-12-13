@@ -42,6 +42,16 @@ export const CONTRACT_SCHEMA = {
         "low"
       ]
     },
+    "TaskSize": {
+      "type": "string",
+      "enum": [
+        "S",
+        "M",
+        "L",
+        "XL"
+      ],
+      "description": "Client-recorded sizing from the breakdown guide (FD2); does not affect scheduling."
+    },
     "WorkerMode": {
       "type": "string",
       "enum": [
@@ -72,6 +82,7 @@ export const CONTRACT_SCHEMA = {
         "TODO",
         "IN_PROGRESS",
         "WAITING_FOR_HITL",
+        "WAITING_FOR_DEPS",
         "CANCELLING",
         "DONE",
         "FAILED",
@@ -84,6 +95,7 @@ export const CONTRACT_SCHEMA = {
       "enum": [
         "RUNNING",
         "WAITING_FOR_HITL",
+        "WAITING_FOR_DEPS",
         "CANCELLING",
         "DONE",
         "FAILED",
@@ -153,9 +165,11 @@ export const CONTRACT_SCHEMA = {
       "description": "Why a task or run is in its status. Clients render their own text.",
       "enum": [
         "WAITING_FOR_ANSWER",
+        "WAITING_FOR_DEPENDENCIES",
         "STEP_ATTEMPTS_EXHAUSTED",
         "STEP_BLOCKED",
-        "CANCELLED_BY_USER"
+        "CANCELLED_BY_USER",
+        "DEPENDENCY_FAILED"
       ]
     },
     "InputRef": {
@@ -221,7 +235,7 @@ export const CONTRACT_SCHEMA = {
           "type": "string",
           "pattern": "^[0-9]+\\.[0-9]+$",
           "examples": [
-            "3.0"
+            "3.1"
           ]
         },
         "server_commit": {
@@ -253,6 +267,64 @@ export const CONTRACT_SCHEMA = {
         }
       }
     },
+    "BreakdownSizeRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "size",
+        "definition",
+        "client_action"
+      ],
+      "properties": {
+        "size": {
+          "$ref": "#/$defs/TaskSize"
+        },
+        "definition": {
+          "type": "string"
+        },
+        "client_action": {
+          "type": "string"
+        }
+      }
+    },
+    "BreakdownGuide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "summary",
+        "sizes",
+        "dependencies",
+        "workflows",
+        "content_hints"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Guide document version; bump when sizing rules change"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "sizes": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/BreakdownSizeRule"
+          }
+        },
+        "dependencies": {
+          "type": "string"
+        },
+        "workflows": {
+          "type": "string"
+        },
+        "content_hints": {
+          "type": "string"
+        }
+      }
+    },
     "TaskCreate": {
       "type": "object",
       "additionalProperties": false,
@@ -277,6 +349,32 @@ export const CONTRACT_SCHEMA = {
         },
         "workflow": {
           "$ref": "#/$defs/Slug"
+        },
+        "depends_on": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/Uuid"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Task ids that must reach DONE before this task's run becomes RUNNING (FD3). Omit, null, or [] for none.\nSame user only; no self; no cycles.\n"
+        },
+        "size": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/TaskSize"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional client label from get_breakdown_guide; ignored by the scheduler."
         }
       }
     },
@@ -295,6 +393,32 @@ export const CONTRACT_SCHEMA = {
         },
         "workflow": {
           "$ref": "#/$defs/Slug"
+        },
+        "depends_on": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/Uuid"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Replace the dependency list while no run is active. Null or empty array clears dependencies."
+        },
+        "size": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/TaskSize"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set or clear the optional size label while no run is active."
         }
       }
     },
@@ -335,6 +459,8 @@ export const CONTRACT_SCHEMA = {
         "reason",
         "open_questions",
         "latest_run_id",
+        "depends_on",
+        "size",
         "created_at",
         "updated_at"
       ],
@@ -374,6 +500,24 @@ export const CONTRACT_SCHEMA = {
           "oneOf": [
             {
               "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depends_on": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "description": "Empty when the task has no dependencies."
+        },
+        "size": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/TaskSize"
             },
             {
               "type": "null"

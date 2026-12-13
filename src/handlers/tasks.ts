@@ -1,11 +1,24 @@
-// Backlog operations (O9): create, list, get, update, and the workflow list.
+// Backlog operations (O9, FD2–FD3): create, list, get, update, workflows, breakdown guide.
+import { randomUUID } from "node:crypto";
+import { breakdownGuide, type BreakdownGuide } from "../domain/breakdown.ts";
 import { ApiError, invalidRequest, invalidState, notFound } from "../domain/errors.ts";
 import type { TaskCreateInput, TaskListQuery, TaskUpdateInput } from "../domain/requests.ts";
+import { assertAcyclicTaskDeps, normalizeDependsOn } from "../domain/taskDeps.ts";
 import { TASK_STATUSES } from "../domain/vocabulary.ts";
 import { canonicalJson, sha256Hex } from "../lib/hash.ts";
 import type { Db } from "../repositories/db.ts";
 import { findActiveRunOfTask, hasAnyRun } from "../repositories/runs.ts";
-import { insertTask, listTaskViews, lockTask, openQuestionsOfTasks, updateTask, type TaskView } from "../repositories/tasks.ts";
+import {
+  findTasksOfUser,
+  insertTask,
+  listTaskDepsOfUser,
+  listTaskViews,
+  lockTask,
+  lockUserTaskGraph,
+  openQuestionsOfTasks,
+  updateTask,
+  type TaskView,
+} from "../repositories/tasks.ts";
 import type { HandlerDeps, UserCaller } from "./context.ts";
 import { expireLapsed } from "./engine/expiry.ts";
 import { idempotent, replayIfKnown, type JsonResult } from "./idempotency.ts";
@@ -27,6 +40,10 @@ export async function listWorkflows(deps: HandlerDeps): Promise<{ workflows: Wor
     }),
   );
   return { workflows };
+}
+
+export function getBreakdownGuide(): BreakdownGuide {
+  return breakdownGuide();
 }
 
 async function requireKnownWorkflow(deps: HandlerDeps, slug: string): Promise<void> {
@@ -55,13 +72,38 @@ async function loadTask(db: Db, userId: string, taskId: string): Promise<TaskBod
   return body;
 }
 
+/** Validates depends_on ids exist for the user and keep the graph acyclic (FD3). */
+async function validatedDependsOn(db: Db, userId: string, taskId: string, raw: string[] | null | undefined): Promise<string[]> {
+  const dependsOn = normalizeDependsOn(raw);
+  if (dependsOn.length === 0) return [];
+  const found = await findTasksOfUser(db, userId, dependsOn);
+  if (found.length !== dependsOn.length) {
+    const have = new Set(found.map((task) => task.task_id));
+    const missing = dependsOn.find((id) => !have.has(id));
+    throw invalidRequest(`depends_on task not found: ${missing ?? ""}`);
+  }
+  const existing = await listTaskDepsOfUser(db, userId);
+  assertAcyclicTaskDeps(existing, taskId, dependsOn);
+  return dependsOn;
+}
+
 export async function createTask(deps: HandlerDeps, user: UserCaller, input: TaskCreateInput, key: string | null): Promise<JsonResult> {
   const ref = key === null ? null : { userId: user.userId, operation: "createTask", key, requestHash: sha256Hex(canonicalJson(input)) };
   const replay = await replayIfKnown(deps, ref);
   if (replay !== null) return replay;
   await requireKnownWorkflow(deps, input.workflow);
   return idempotent(deps, "create-task", ref, async (tx) => {
-    const task = await insertTask(tx, { userId: user.userId, content: input.content, priority: input.priority, workflow: input.workflow });
+    await lockUserTaskGraph(tx, user.userId);
+    const provisionalId = randomUUID();
+    const dependsOn = await validatedDependsOn(tx, user.userId, provisionalId, input.depends_on);
+    const task = await insertTask(tx, {
+      userId: user.userId,
+      content: input.content,
+      priority: input.priority,
+      workflow: input.workflow,
+      dependsOn,
+      size: input.size,
+    });
     return { status: 201, body: await loadTask(tx, user.userId, task.task_id) };
   });
 }
@@ -101,15 +143,19 @@ export async function listTasks(deps: HandlerDeps, user: UserCaller, query: Task
 export async function updateTaskFields(deps: HandlerDeps, user: UserCaller, taskId: string, input: TaskUpdateInput): Promise<TaskBody> {
   if (input.workflow !== undefined) await requireKnownWorkflow(deps, input.workflow);
   return transact(deps, "update-task", async (tx) => {
+    await lockUserTaskGraph(tx, user.userId);
     const task = await lockTask(tx, taskId, user.userId);
     if (task === null) throw notFound("task");
     if ((await findActiveRunOfTask(tx, taskId)) !== null) throw invalidState("the task has an active run");
     const workflowChanges = input.workflow !== undefined && input.workflow !== task.workflow_slug;
     if (workflowChanges && (await hasAnyRun(tx, taskId))) throw invalidState("the workflow can change only before the first run");
+    const dependsOn = input.depends_on === undefined ? task.depends_on : await validatedDependsOn(tx, user.userId, taskId, input.depends_on);
     await updateTask(tx, taskId, {
       content: input.content ?? task.content,
       priority: input.priority ?? task.priority,
       workflow: input.workflow ?? task.workflow_slug,
+      dependsOn,
+      size: input.size === undefined ? task.size : input.size,
     });
     return ok(await loadTask(tx, user.userId, taskId));
   });

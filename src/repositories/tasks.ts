@@ -1,6 +1,6 @@
 // Tasks and their derived view (K2): status and reason come from the newest run, never stored.
 import type { QuestionRecord, TaskRecord } from "../domain/entities.ts";
-import type { Priority, RunReason, RunStatus, TaskStatus } from "../domain/vocabulary.ts";
+import type { Priority, RunReason, RunStatus, TaskSize, TaskStatus } from "../domain/vocabulary.ts";
 import { RUN_REASONS, RUN_STATUSES, TASK_STATUSES } from "../domain/vocabulary.ts";
 import { asNullableOneOf, asNullableString, asOneOf, asString } from "../lib/decode.ts";
 import type { Db, DbRow } from "./db.ts";
@@ -16,9 +16,13 @@ export interface TaskView {
   created_us: string;
 }
 
-export async function insertTask(db: Db, input: { userId: string; content: string; priority: Priority; workflow: string }): Promise<TaskRecord> {
-  const rows = await db<DbRow[]>`insert into tasks (user_id, content, priority, workflow_slug)
-    values (${input.userId}, ${input.content}, ${input.priority}, ${input.workflow}) returning *`;
+export async function insertTask(
+  db: Db,
+  input: { userId: string; content: string; priority: Priority; workflow: string; dependsOn: string[]; size: TaskSize | null },
+): Promise<TaskRecord> {
+  const rows = await db<DbRow[]>`insert into tasks (user_id, content, priority, workflow_slug, depends_on, size)
+    values (${input.userId}, ${input.content}, ${input.priority}, ${input.workflow}, ${input.dependsOn}::uuid[], ${input.size})
+    returning *`;
   const row = rows[0];
   if (row === undefined) throw new Error("insert into tasks returned no row");
   return decodeTask(row);
@@ -31,15 +35,64 @@ export async function lockTask(db: Db, taskId: string, userId: string): Promise<
   return row === undefined ? null : decodeTask(row);
 }
 
+/** Locks the given tasks of the user in `task_id` order (deadlock-safe). Missing ids are skipped. */
+export async function lockTasksOfUser(db: Db, userId: string, taskIds: readonly string[]): Promise<TaskRecord[]> {
+  if (taskIds.length === 0) return [];
+  const ordered = [...new Set(taskIds)].toSorted();
+  const rows = await db<DbRow[]>`select * from tasks
+    where user_id = ${userId} and task_id = any(${ordered}::uuid[])
+    order by task_id for update`;
+  return rows.map(decodeTask);
+}
+
+/**
+ * Serialises depends_on writes and dependency promotion for one user (FD3/FD4). Key is stable for the uuid string.
+ */
+export async function lockUserTaskGraph(db: Db, userId: string): Promise<void> {
+  await db`select pg_advisory_xact_lock(hashtextextended(${userId}::text, 0))`;
+}
+
 export async function findTask(db: Db, taskId: string): Promise<TaskRecord | null> {
   const rows = await db<DbRow[]>`select * from tasks where task_id = ${taskId}`;
   const row = rows[0];
   return row === undefined ? null : decodeTask(row);
 }
 
-export async function updateTask(db: Db, taskId: string, patch: { content: string; priority: Priority; workflow: string }): Promise<TaskRecord> {
+/** Tasks of the user whose ids are listed; missing ids are absent from the result. */
+export async function findTasksOfUser(db: Db, userId: string, taskIds: readonly string[]): Promise<TaskRecord[]> {
+  if (taskIds.length === 0) return [];
+  const rows = await db<DbRow[]>`select * from tasks where user_id = ${userId} and task_id = any(${[...taskIds]}::uuid[])`;
+  return rows.map(decodeTask);
+}
+
+/** Every task of the user with its depends_on, for cycle checks (FD3). */
+export async function listTaskDepsOfUser(db: Db, userId: string): Promise<Map<string, string[]>> {
+  const rows = await db<DbRow[]>`select task_id, depends_on from tasks where user_id = ${userId}`;
+  const out = new Map<string, string[]>();
+  for (const row of rows) {
+    const dependsOn = row["depends_on"];
+    out.set(
+      asString(row["task_id"], "tasks.task_id"),
+      Array.isArray(dependsOn) ? dependsOn.map((id, index) => asString(id, `tasks.depends_on[${index}]`)) : [],
+    );
+  }
+  return out;
+}
+
+/** Tasks that list `dependencyId` in depends_on. */
+export async function listTasksDependingOn(db: Db, dependencyId: string): Promise<TaskRecord[]> {
+  const rows = await db<DbRow[]>`select * from tasks where depends_on @> array[${dependencyId}::uuid]`;
+  return rows.map(decodeTask);
+}
+
+export async function updateTask(
+  db: Db,
+  taskId: string,
+  patch: { content: string; priority: Priority; workflow: string; dependsOn: string[]; size: TaskSize | null },
+): Promise<TaskRecord> {
   const rows = await db<DbRow[]>`update tasks set content = ${patch.content}, priority = ${patch.priority},
-      workflow_slug = ${patch.workflow}, updated_at = clock_timestamp()
+      workflow_slug = ${patch.workflow}, depends_on = ${patch.dependsOn}::uuid[], size = ${patch.size},
+      updated_at = clock_timestamp()
     where task_id = ${taskId} returning *`;
   const row = rows[0];
   if (row === undefined) throw new Error(`task ${taskId} vanished during update`);

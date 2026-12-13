@@ -6,7 +6,7 @@ import { answerQuestions } from "../../handlers/answers.ts";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
-import { createTask, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
+import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate, decodeUserRelease } from "../contract/requests.ts";
 import { CONTRACT_SCHEMA } from "../contract/schemas.generated.ts";
 import { toApiError } from "../contract/responses.ts";
@@ -63,12 +63,27 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
     listWorkflows(deps),
   );
   tool(
+    "get_breakdown_guide",
+    "Read before creating large tasks (GET /breakdown-guide). Returns S/M/L/XL sizing rules and how to split into a depends_on DAG. The server never splits tasks itself.",
+    empty,
+    async () => getBreakdownGuide(),
+  );
+  const dependsOnSchema = { anyOf: [{ type: "array", maxItems: 32, items: UUID_SCHEMA }, { type: "null" }] } as const;
+  const sizeSchema = { anyOf: [{ type: "string", enum: ["S", "M", "L", "XL"] }, { type: "null" }] } as const;
+  tool(
     "create_task",
-    `Create a task (POST /tasks). ${WORKFLOW_HINT}`,
-    objectSchema({ content: { type: "string", minLength: 1 }, workflow: SLUG_SCHEMA, priority: PRIORITY_SCHEMA, idempotency_key: KEY_SCHEMA }, [
-      "content",
-      "workflow",
-    ]),
+    `Create a task (POST /tasks). ${WORKFLOW_HINT} Optional depends_on (task ids that must DONE first) and size (S/M/L/XL label). Call get_breakdown_guide before splitting large briefs.`,
+    objectSchema(
+      {
+        content: { type: "string", minLength: 1 },
+        workflow: SLUG_SCHEMA,
+        priority: PRIORITY_SCHEMA,
+        depends_on: dependsOnSchema,
+        size: sizeSchema,
+        idempotency_key: KEY_SCHEMA,
+      },
+      ["content", "workflow"],
+    ),
     async (args) => (await createTask(deps, user, decodeTaskCreate(without(args, "idempotency_key")), optionalString(args, "idempotency_key"))).body,
   );
   tool(
@@ -90,12 +105,25 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
   );
   tool(
     "update_task",
-    "Edit content or priority while no run is active; change workflow only before the first run (PATCH /tasks/{task_id}).",
-    objectSchema({ task_id: UUID_SCHEMA, content: { type: "string", minLength: 1 }, priority: PRIORITY_SCHEMA, workflow: SLUG_SCHEMA }, ["task_id"]),
+    "Edit content, priority, depends_on or size while no run is active; change workflow only before the first run (PATCH /tasks/{task_id}).",
+    objectSchema(
+      {
+        task_id: UUID_SCHEMA,
+        content: { type: "string", minLength: 1 },
+        priority: PRIORITY_SCHEMA,
+        workflow: SLUG_SCHEMA,
+        depends_on: dependsOnSchema,
+        size: sizeSchema,
+      },
+      ["task_id"],
+    ),
     async (args) => updateTaskFields(deps, user, asString(args["task_id"], "task_id"), decodeTaskUpdate(without(args, "task_id"))),
   );
-  tool("start_task", "Start a new run of the task (POST /tasks/{task_id}/start).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
-    startTask(deps, user, asString(args["task_id"], "task_id")),
+  tool(
+    "start_task",
+    "Start a new run (POST /tasks/{task_id}/start). If depends_on are not DONE yet, the run is WAITING_FOR_DEPS until they finish.",
+    objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]),
+    async (args) => startTask(deps, user, asString(args["task_id"], "task_id")),
   );
   tool("cancel_task", "Cancel the task's active run (POST /tasks/{task_id}/cancel).", objectSchema({ task_id: UUID_SCHEMA }, ["task_id"]), async (args) =>
     cancelTask(deps, user, asString(args["task_id"], "task_id")),

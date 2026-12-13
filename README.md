@@ -61,27 +61,28 @@ SQL
 echo "user token: $USER_TOKEN"; echo "worker token: $WORKER_TOKEN"
 ```
 
-## Use from Claude Code (MCP)
+## Use from an agent client (MCP)
 
-Users hand work to Ginkgo from Claude Code through the MCP endpoint `/mcp` (tools in [docs/mcp.md](docs/mcp.md)),
-authenticated with their user token:
+Users hand work to Ginkgo from any MCP-capable agent (Claude Code, Antigravity, Cursor, Codex, …) through `/mcp`
+(tools in [docs/mcp.md](docs/mcp.md)), authenticated with their user token. The same agent family can also be a
+**worker execution provider**; the user session is the client, the worker pool runs providers (FD1).
 
 ```sh
 claude mcp add --transport http ginkgo http://localhost:3000/mcp --header "Authorization: Bearer $USER_TOKEN"
 ```
 
-(or an `mcpServers` entry `{"type": "http", "url": ".../mcp", "headers": {"Authorization": "Bearer ..."}}` passed with
-`claude --mcp-config`). Then, in Claude Code:
+(or an `mcpServers` entry `{"type": "http", "url": ".../mcp", "headers": {"Authorization": "Bearer ..."}}`). Architect loop:
 
-1. *"Create a Ginkgo task with workflow `developer`: <what you want, the repository and its origin>, then start it."*
-   (`create_task`, `start_task`)
-2. *"Any open Ginkgo questions?"* — the run asks only before its plan is confirmed: clarifying questions, the design
-   choice, and the confirmation of the complete plan. Answer them, or reply "yes all" to accept every recommendation
-   (`get_task`, `answer_questions`).
-3. After the confirmation the run continues on its own. *"Show the result of my Ginkgo task"* returns the report:
-   acceptance evidence, merge danger, and the pushed branch to review and merge yourself (`get_run_result`).
+1. Call `get_breakdown_guide` and classify the brief as S / M / L / XL. For L/XL, propose a task DAG to the user, then
+   `create_task` with `depends_on` (and optional `size`) for each node; `start_task` on all of them (dependents stay
+   `WAITING_FOR_DEPS` until parents are `DONE`).
+2. For a single S/M task: *"Create a Ginkgo task with workflow `developer`: <goal, repository, origin>, then start it."*
+   (`create_task`, `start_task`).
+3. *"Any open Ginkgo questions?"* — clarify / approach / plan confirmation before the plan gate. Answer them, or
+   `"yes all"` to accept every recommendation (`get_task`, `answer_questions`).
+4. After confirmation the run continues on its own. *"Show the result"* → `get_run_result` (report, merge danger, branch).
 
-A worker stuck on a run can be released to the pool with `release_run`.
+A worker stuck on a run can be released with `release_run`.
 
 Revoke by deleting the row or replacing `token_hash`; deleting a worker row also returns the runs it held to the pool.
 Clients send `Authorization: Bearer <token>`; workers also send `X-WORKER-VERSION`. Webhooks are sent in process after

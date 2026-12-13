@@ -12,7 +12,7 @@ import { releaseAttempt } from "../../handlers/engine/release.ts";
 import { runStatuses } from "../../handlers/engine/runStatuses.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
-import { createTask, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
+import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import {
   decodeAnswers,
   decodeClaim,
@@ -78,6 +78,7 @@ const ROUTES: Route[] = [
     run: async ({ deps }) => json(200, { api_version: API_VERSION, server_commit: deps.serverCommit, workflows_url: deps.workflowsUrl }),
   },
   { method: "GET", pattern: /^\/workflows$/, run: user(async ({ deps }) => json(200, await listWorkflows(deps))) },
+  { method: "GET", pattern: /^\/breakdown-guide$/, run: user(async () => json(200, getBreakdownGuide())) },
   {
     method: "POST",
     pattern: /^\/tasks$/,

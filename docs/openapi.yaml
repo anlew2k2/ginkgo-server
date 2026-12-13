@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Ginkgo server API
-  version: "3.0"
+  version: "3.1"
   description: |
     Contract between `ginkgo-server`, its users (REST and MCP) and `ginkgo-worker`.
     Spec: `adrs/harness-sdlc/personal-agentic-software-factory/v3/` (operations.md, workflows.md, decisions.md).
@@ -72,6 +72,21 @@ paths:
                     items: { $ref: "#/components/schemas/WorkflowSummary" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/Unavailable" }
+
+  /breakdown-guide:
+    get:
+      tags: [user]
+      operationId: getBreakdownGuide
+      summary: |
+        How an MCP/REST client should size a brief (S/M/L/XL) and whether to split it into a task DAG
+        with `depends_on` before create_task (FD2). Read-only; the server never splits tasks itself.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BreakdownGuide" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /tasks:
     post:
@@ -147,8 +162,8 @@ paths:
       tags: [user]
       operationId: updateTask
       summary: |
-        Edit content or priority while no run is active; change `workflow` only while the task has no run at all.
-        Otherwise 409 INVALID_STATE (K3, WF1).
+        Edit content, priority, depends_on or size while no run is active; change `workflow` only while the task has
+        no run at all. Otherwise 409 INVALID_STATE (K3, WF1, FD3).
       requestBody:
         required: true
         content:
@@ -173,7 +188,9 @@ paths:
       operationId: startTask
       summary: |
         From TODO, FAILED or CANCELLED: create a new run from scratch, pin `(workflow_slug, current, hash)` and
-        the limits from shared settings, and create the declared steps of the first stage (O10, O11).
+        the limits from shared settings (O10, O11, FD4). When every `depends_on` task has a latest run DONE, the run
+        opens stage 0 as RUNNING. When a dependency is FAILED or CANCELLED, the run is FAILED with DEPENDENCY_FAILED.
+        Otherwise the run is WAITING_FOR_DEPS (no stage yet, not claimable) until dependencies finish.
         DONE or an active run returns 409 INVALID_STATE. Workflow structure unavailable returns 503 WORKFLOWS_UNAVAILABLE.
       responses:
         "201":
@@ -654,6 +671,10 @@ components:
       pattern: "^[a-z][a-z0-9-]{0,47}$"
     ActionId: { type: string, pattern: "^[a-z][a-z0-9-]{0,47}$" }
     Priority: { type: string, enum: [high, medium, low] }
+    TaskSize:
+      type: string
+      enum: [S, M, L, XL]
+      description: Client-recorded sizing from the breakdown guide (FD2); does not affect scheduling.
     WorkerMode: { type: string, enum: [personal, share] }
     StepType: { type: string, enum: [plan, task, synthesis] }
     StepSource:
@@ -662,9 +683,9 @@ components:
       description: DECLARED from index.yaml; PLAN nodes of a plan step; REPLAN nodes and synthesis of a replan.
     TaskStatus:
       type: string
-      enum: [TODO, IN_PROGRESS, WAITING_FOR_HITL, CANCELLING, DONE, FAILED, CANCELLED]
+      enum: [TODO, IN_PROGRESS, WAITING_FOR_HITL, WAITING_FOR_DEPS, CANCELLING, DONE, FAILED, CANCELLED]
       description: Derived from the newest run; never stored (K2).
-    RunStatus: { type: string, enum: [RUNNING, WAITING_FOR_HITL, CANCELLING, DONE, FAILED, CANCELLED] }
+    RunStatus: { type: string, enum: [RUNNING, WAITING_FOR_HITL, WAITING_FOR_DEPS, CANCELLING, DONE, FAILED, CANCELLED] }
     StageStatus:
       type: string
       enum: [RUNNING, PASS, NO_OP, FAILED, CANCELLED]
@@ -687,9 +708,11 @@ components:
       description: Why a task or run is in its status. Clients render their own text.
       enum:
         - WAITING_FOR_ANSWER
+        - WAITING_FOR_DEPENDENCIES
         - STEP_ATTEMPTS_EXHAUSTED
         - STEP_BLOCKED
         - CANCELLED_BY_USER
+        - DEPENDENCY_FAILED
     InputRef:
       type: string
       description: "`task`, `transcript`, `attempts`, `plan`, `stages/<stage_id>`, `deps/<step_key>`"
@@ -728,7 +751,7 @@ components:
       type: object
       required: [api_version, server_commit, workflows_url]
       properties:
-        api_version: { type: string, pattern: "^[0-9]+\\.[0-9]+$", examples: ["3.0"] }
+        api_version: { type: string, pattern: "^[0-9]+\\.[0-9]+$", examples: ["3.1"] }
         server_commit: { type: string }
         workflows_url: { type: string, format: uri, description: "Base URL of the published ginkgo-workflows site, without trailing slash" }
 
@@ -740,6 +763,29 @@ components:
         description: { type: string }
         current: { $ref: "#/components/schemas/WorkflowVersion" }
 
+    BreakdownSizeRule:
+      type: object
+      additionalProperties: false
+      required: [size, definition, client_action]
+      properties:
+        size: { $ref: "#/components/schemas/TaskSize" }
+        definition: { type: string }
+        client_action: { type: string }
+    BreakdownGuide:
+      type: object
+      additionalProperties: false
+      required: [version, summary, sizes, dependencies, workflows, content_hints]
+      properties:
+        version: { type: string, description: Guide document version; bump when sizing rules change }
+        summary: { type: string }
+        sizes:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: { $ref: "#/components/schemas/BreakdownSizeRule" }
+        dependencies: { type: string }
+        workflows: { type: string }
+        content_hints: { type: string }
     TaskCreate:
       type: object
       additionalProperties: false
@@ -748,6 +794,18 @@ components:
         content: { type: string, minLength: 1, maxLength: 1048576, description: Markdown; the first line is the title in lists }
         priority: { allOf: [{ $ref: "#/components/schemas/Priority" }], default: medium }
         workflow: { $ref: "#/components/schemas/Slug" }
+        depends_on:
+          oneOf:
+            - type: array
+              maxItems: 32
+              items: { $ref: "#/components/schemas/Uuid" }
+            - type: "null"
+          description: |
+            Task ids that must reach DONE before this task's run becomes RUNNING (FD3). Omit, null, or [] for none.
+            Same user only; no self; no cycles.
+        size:
+          oneOf: [{ $ref: "#/components/schemas/TaskSize" }, { type: "null" }]
+          description: Optional client label from get_breakdown_guide; ignored by the scheduler.
     TaskUpdate:
       type: object
       additionalProperties: false
@@ -756,6 +814,16 @@ components:
         content: { type: string, minLength: 1, maxLength: 1048576 }
         priority: { $ref: "#/components/schemas/Priority" }
         workflow: { $ref: "#/components/schemas/Slug" }
+        depends_on:
+          oneOf:
+            - type: array
+              maxItems: 32
+              items: { $ref: "#/components/schemas/Uuid" }
+            - type: "null"
+          description: Replace the dependency list while no run is active. Null or empty array clears dependencies.
+        size:
+          oneOf: [{ $ref: "#/components/schemas/TaskSize" }, { type: "null" }]
+          description: Set or clear the optional size label while no run is active.
     Question:
       type: object
       required: [number, step_id, body, opened_at]
@@ -766,7 +834,7 @@ components:
         opened_at: { type: string, format: date-time }
     Task:
       type: object
-      required: [task_id, content, priority, workflow, status, reason, open_questions, latest_run_id, created_at, updated_at]
+      required: [task_id, content, priority, workflow, status, reason, open_questions, latest_run_id, depends_on, size, created_at, updated_at]
       properties:
         task_id: { $ref: "#/components/schemas/Uuid" }
         content: { type: string }
@@ -778,6 +846,12 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Question" }
         latest_run_id: { oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }] }
+        depends_on:
+          type: array
+          maxItems: 32
+          items: { $ref: "#/components/schemas/Uuid" }
+          description: Empty when the task has no dependencies.
+        size: { oneOf: [{ $ref: "#/components/schemas/TaskSize" }, { type: "null" }] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 

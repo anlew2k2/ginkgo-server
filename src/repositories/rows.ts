@@ -8,6 +8,7 @@ import {
   RELEASERS,
   RUN_REASONS,
   RUN_STATUSES,
+  TASK_SIZES,
   STAGE_STATUSES,
   STEP_SOURCES,
   STEP_STATUSES,
@@ -34,6 +35,8 @@ export function decodeTask(row: DbRow): TaskRecord {
     content: asString(row["content"], "tasks.content"),
     priority: asOneOf(row["priority"], PRIORITIES, "tasks.priority"),
     workflow_slug: asString(row["workflow_slug"], "tasks.workflow_slug"),
+    depends_on: asStringArray(row["depends_on"] ?? [], "tasks.depends_on"),
+    size: asNullableOneOf(row["size"], TASK_SIZES, "tasks.size"),
     created_at: asDate(row["created_at"], "tasks.created_at"),
     updated_at: asDate(row["updated_at"], "tasks.updated_at"),
   };

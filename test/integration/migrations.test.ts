@@ -19,7 +19,7 @@ describe("migrations", () => {
   it("applies once, then is a no-op, also when run concurrently", async () => {
     expect(await readSchemaVersion(db.sql)).toBeNull();
     const results = await Promise.all([migrate(db.sql, MIGRATIONS_DIR), migrate(db.sql, MIGRATIONS_DIR)]);
-    expect(results.flat()).toEqual([1]);
+    expect(results.flat().toSorted((a, b) => a - b)).toEqual([1, 2]);
     expect(await readSchemaVersion(db.sql)).toBe(EXPECTED_SCHEMA_VERSION);
     expect(await migrate(db.sql, MIGRATIONS_DIR)).toEqual([]);
   });

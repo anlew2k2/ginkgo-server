@@ -1,16 +1,21 @@
 // Decoded request bodies shared by the REST and MCP transports and the handlers.
-import type { FailureCause, Outcome, Priority, WorkerMode } from "./vocabulary.ts";
+import type { FailureCause, Outcome, Priority, TaskSize, WorkerMode } from "./vocabulary.ts";
 
 export interface TaskCreateInput {
   content: string;
   workflow: string;
   priority: Priority;
+  /** Null or empty means no dependencies. */
+  depends_on: string[] | null;
+  size: TaskSize | null;
 }
 
 export interface TaskUpdateInput {
   content?: string;
   priority?: Priority;
   workflow?: string;
+  depends_on?: string[];
+  size?: TaskSize | null;
 }
 
 export interface AnswerInput {

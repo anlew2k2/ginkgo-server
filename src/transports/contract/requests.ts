@@ -10,8 +10,19 @@ import type {
   TaskUpdateInput,
   UsageInput,
 } from "../../domain/requests.ts";
-import { FAILURE_CAUSES, OUTCOMES, PRIORITIES, WORKER_MODES } from "../../domain/vocabulary.ts";
-import { asArray, asBoolean, asInteger, asNullableString, asOneOf, asRecord, asString, asStringArray, type UnknownRecord } from "../../lib/decode.ts";
+import { FAILURE_CAUSES, OUTCOMES, PRIORITIES, TASK_SIZES, WORKER_MODES } from "../../domain/vocabulary.ts";
+import {
+  asArray,
+  asBoolean,
+  asInteger,
+  asNullableOneOf,
+  asNullableString,
+  asOneOf,
+  asRecord,
+  asString,
+  asStringArray,
+  type UnknownRecord,
+} from "../../lib/decode.ts";
 import { validateContract } from "./validate.ts";
 
 function body(name: string, value: unknown): UnknownRecord {
@@ -25,6 +36,8 @@ export function decodeTaskCreate(value: unknown): TaskCreateInput {
     content: asString(record["content"], "content"),
     workflow: asString(record["workflow"], "workflow"),
     priority: record["priority"] === undefined ? "medium" : asOneOf(record["priority"], PRIORITIES, "priority"),
+    depends_on: record["depends_on"] === undefined || record["depends_on"] === null ? null : asStringArray(record["depends_on"], "depends_on"),
+    size: record["size"] === undefined ? null : asNullableOneOf(record["size"], TASK_SIZES, "size"),
   };
 }
 
@@ -34,6 +47,10 @@ export function decodeTaskUpdate(value: unknown): TaskUpdateInput {
   if (record["content"] !== undefined) input.content = asString(record["content"], "content");
   if (record["priority"] !== undefined) input.priority = asOneOf(record["priority"], PRIORITIES, "priority");
   if (record["workflow"] !== undefined) input.workflow = asString(record["workflow"], "workflow");
+  if (record["depends_on"] !== undefined) {
+    input.depends_on = record["depends_on"] === null ? [] : asStringArray(record["depends_on"], "depends_on");
+  }
+  if (record["size"] !== undefined) input.size = asNullableOneOf(record["size"], TASK_SIZES, "size");
   return input;
 }
 

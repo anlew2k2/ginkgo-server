@@ -12,6 +12,7 @@ import type {
   StepSource,
   StepStatus,
   StepType,
+  TaskSize,
   TaskStatus,
 } from "../domain/vocabulary.ts";
 import type { TaskView } from "../repositories/tasks.ts";
@@ -32,6 +33,8 @@ export interface TaskBody {
   reason: ReasonCode | null;
   open_questions: QuestionView[];
   latest_run_id: string | null;
+  depends_on: string[];
+  size: TaskSize | null;
   created_at: string;
   updated_at: string;
 }
@@ -102,10 +105,11 @@ export function questionView(question: QuestionRecord): QuestionView {
   return { number: question.number, step_id: question.step_id, body: question.body, opened_at: question.opened_at.toISOString() };
 }
 
-/** Task reason (protocol §3): the run reason, else WAITING_FOR_ANSWER. */
+/** Task reason (protocol §3): the run reason, else derived waiting codes. */
 export function taskReason(view: TaskView): ReasonCode | null {
   if (view.run_reason !== null) return view.run_reason;
   if (view.run_status === "WAITING_FOR_HITL") return "WAITING_FOR_ANSWER";
+  if (view.run_status === "WAITING_FOR_DEPS") return "WAITING_FOR_DEPENDENCIES";
   return null;
 }
 
@@ -119,6 +123,8 @@ export function taskBody(view: TaskView, openQuestions: readonly QuestionRecord[
     reason: taskReason(view),
     open_questions: openQuestions.map(questionView),
     latest_run_id: view.latest_run_id,
+    depends_on: [...view.task.depends_on],
+    size: view.task.size,
     created_at: view.task.created_at.toISOString(),
     updated_at: view.task.updated_at.toISOString(),
   };

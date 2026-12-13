@@ -15,9 +15,12 @@ import { findTask, lockTask } from "../repositories/tasks.ts";
 import type { HandlerDeps, UserCaller } from "./context.ts";
 import { expireLapsed } from "./engine/expiry.ts";
 import { releaseHeldRun } from "./engine/release.ts";
-import { openStage, settleRun } from "./engine/runState.ts";
+import { openStage, reevaluateDependents, settleRun } from "./engine/runState.ts";
+import { classifyDeps } from "./engine/taskDeps.ts";
+import { queueNotification } from "./notifications.ts";
 import { ok, transact } from "./transaction.ts";
 import { runBody, runDetailBody, type RunBody, type RunDetailBody } from "./views.ts";
+import { lockTasksOfUser } from "../repositories/tasks.ts";
 
 function startable(latest: RunRecord | undefined): boolean {
   return latest === undefined || latest.status === "FAILED" || latest.status === "CANCELLED";
@@ -61,20 +64,40 @@ export async function startTask(deps: HandlerDeps, user: UserCaller, taskId: str
     const locked = await lockTask(tx, taskId, user.userId);
     if (locked === null) throw notFound("task");
     if (!startable((await listRunsOfTask(tx, taskId))[0])) throw invalidState("the task is DONE or has an active run");
+    // Hold dependency tasks so a concurrent finish cannot race the gate decision (FD4).
+    await lockTasksOfUser(tx, user.userId, locked.depends_on);
     const settings = await ensureSettings(tx, user.userId, DEFAULT_LIMITS);
-    const run = await insertRun(tx, {
+    const gate = await classifyDeps(tx, locked.depends_on);
+    const limits = {
+      step_attempts: settings.step_attempts,
+      max_plan_steps: settings.max_plan_steps,
+      max_replans: settings.max_replans,
+      step_timeout_minutes: settings.step_timeout_minutes,
+    };
+    const base = {
       taskId,
       workflowSlug: version.slug,
       workflowVersion: version.version,
       workflowHash: version.hash,
       stageCount: version.index.stages.length,
-      limits: {
-        step_attempts: settings.step_attempts,
-        max_plan_steps: settings.max_plan_steps,
-        max_replans: settings.max_replans,
-        step_timeout_minutes: settings.step_timeout_minutes,
-      },
-    });
+      limits,
+    };
+    if (gate === "failed") {
+      const run = await insertRun(tx, { ...base, status: "FAILED", reason: "DEPENDENCY_FAILED" });
+      await queueNotification(tx, effects, {
+        kind: "RUN_FAILED",
+        runId: run.run_id,
+        taskId,
+        detail: "Run failed (DEPENDENCY_FAILED)",
+      });
+      await reevaluateDependents(tx, taskId, effects);
+      return ok(await lockedRunBody(tx, run.run_id));
+    }
+    if (gate === "waiting") {
+      const run = await insertRun(tx, { ...base, status: "WAITING_FOR_DEPS" });
+      return ok(await lockedRunBody(tx, run.run_id));
+    }
+    const run = await insertRun(tx, base);
     await openStage(tx, run.run_id, version.index, 0);
     await settleRun(tx, run.run_id, effects);
     return ok(await lockedRunBody(tx, run.run_id));

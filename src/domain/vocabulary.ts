@@ -6,13 +6,19 @@ export type Priority = (typeof PRIORITIES)[number];
 export const WORKER_MODES = ["personal", "share"] as const;
 export type WorkerMode = (typeof WORKER_MODES)[number];
 
-export const TASK_STATUSES = ["TODO", "IN_PROGRESS", "WAITING_FOR_HITL", "CANCELLING", "DONE", "FAILED", "CANCELLED"] as const;
+export const TASK_STATUSES = ["TODO", "IN_PROGRESS", "WAITING_FOR_HITL", "WAITING_FOR_DEPS", "CANCELLING", "DONE", "FAILED", "CANCELLED"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
-export const RUN_STATUSES = ["RUNNING", "WAITING_FOR_HITL", "CANCELLING", "DONE", "FAILED", "CANCELLED"] as const;
+export const RUN_STATUSES = ["RUNNING", "WAITING_FOR_HITL", "WAITING_FOR_DEPS", "CANCELLING", "DONE", "FAILED", "CANCELLED"] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = ["DONE", "FAILED", "CANCELLED"];
-export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["RUNNING", "WAITING_FOR_HITL", "CANCELLING"];
+export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["RUNNING", "WAITING_FOR_HITL", "WAITING_FOR_DEPS", "CANCELLING"];
+
+export const TASK_SIZES = ["S", "M", "L", "XL"] as const;
+export type TaskSize = (typeof TASK_SIZES)[number];
+
+/** Maximum number of dependency task ids on one task (FD3). */
+export const MAX_TASK_DEPENDS_ON = 32;
 
 export const STAGE_STATUSES = ["RUNNING", "PASS", "NO_OP", "FAILED", "CANCELLED"] as const;
 export type StageStatus = (typeof STAGE_STATUSES)[number];
@@ -44,11 +50,11 @@ export const RELEASERS = ["worker", "user"] as const;
 export type ReleasedBy = (typeof RELEASERS)[number];
 
 /** Reasons stored on a run. */
-export const RUN_REASONS = ["STEP_ATTEMPTS_EXHAUSTED", "STEP_BLOCKED", "CANCELLED_BY_USER"] as const;
+export const RUN_REASONS = ["STEP_ATTEMPTS_EXHAUSTED", "STEP_BLOCKED", "CANCELLED_BY_USER", "DEPENDENCY_FAILED"] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 
-/** Reasons a task reports: the run reasons plus the derived one. */
-export type ReasonCode = RunReason | "WAITING_FOR_ANSWER";
+/** Reasons a task reports: the run reasons plus the derived ones. */
+export type ReasonCode = RunReason | "WAITING_FOR_ANSWER" | "WAITING_FOR_DEPENDENCIES";
 
 export const NOTIFICATION_EVENTS = ["QUESTION_OPENED", "RUN_DONE", "RUN_FAILED", "RUN_CANCELLED"] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];

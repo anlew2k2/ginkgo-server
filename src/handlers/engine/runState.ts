@@ -8,10 +8,12 @@ import type { Db } from "../../repositories/db.ts";
 import { cancelOpenSteps, insertStage, insertSteps, listSteps, setStepStatus, stopRunningStage } from "../../repositories/graph.ts";
 import { closeOpenQuestions, openQuestionsOfRun } from "../../repositories/questions.ts";
 import { workerNames } from "../../repositories/identity.ts";
-import { insertEvent, lockRun, reserveOrdinals, setRunStatus, setRunWorker } from "../../repositories/runs.ts";
+import { insertEvent, findActiveRunOfTask, lockRun, reserveOrdinals, setRunStatus, setRunWorker } from "../../repositories/runs.ts";
+import { listTasksDependingOn, lockTask, lockTasksOfUser } from "../../repositories/tasks.ts";
 import { findWorkflowVersion } from "../../repositories/workflowVersions.ts";
 import type { Effects } from "../context.ts";
 import { queueNotification } from "../notifications.ts";
+import { classifyDeps } from "./taskDeps.ts";
 
 export async function workflowIndexOf(db: Db, run: RunRecord): Promise<WorkflowIndex> {
   const version = await findWorkflowVersion(db, run.workflow_slug, run.workflow_version);
@@ -52,6 +54,7 @@ export async function failRun(tx: Db, run: RunRecord, reason: RunReason, effects
   await stopRunningStage(tx, run.run_id, "FAILED", stageResultMd);
   await closeOpenQuestions(tx, run.run_id);
   await queueNotification(tx, effects, { kind: "RUN_FAILED", runId: run.run_id, taskId: run.task_id, detail: `Run failed (${reason})` });
+  await reevaluateDependents(tx, run.task_id, effects);
 }
 
 /**
@@ -69,6 +72,7 @@ export async function finishRunDone(tx: Db, run: RunRecord, effects: Effects, fi
     detail: early ? `Run done (finished early at stage ${finishedEarlyAtStage})` : "Run done",
     payload: early ? { finished_early_at_stage: finishedEarlyAtStage } : {},
   });
+  await reevaluateDependents(tx, run.task_id, effects);
 }
 
 async function finishCancel(tx: Db, run: RunRecord, effects: Effects): Promise<void> {
@@ -77,6 +81,33 @@ async function finishCancel(tx: Db, run: RunRecord, effects: Effects): Promise<v
   await cancelOpenSteps(tx, run.run_id, false);
   await stopRunningStage(tx, run.run_id, "CANCELLED");
   await queueNotification(tx, effects, { kind: "RUN_CANCELLED", runId: run.run_id, taskId: run.task_id, detail: "Run cancelled" });
+  await reevaluateDependents(tx, run.task_id, effects);
+}
+
+/** After a task finishes, promote or fail runs that were WAITING_FOR_DEPS on it (FD4). */
+export async function reevaluateDependents(tx: Db, finishedTaskId: string, effects: Effects): Promise<void> {
+  const dependents = await listTasksDependingOn(tx, finishedTaskId);
+  // Lock dependents in id order so concurrent promotions (diamond deps) and startTask serialise safely.
+  const ordered = dependents.toSorted((a, b) => (a.task_id < b.task_id ? -1 : a.task_id > b.task_id ? 1 : 0));
+  for (const listed of ordered) {
+    const task = await lockTask(tx, listed.task_id, listed.user_id);
+    if (task === null) continue;
+    await lockTasksOfUser(tx, task.user_id, task.depends_on);
+    const active = await findActiveRunOfTask(tx, task.task_id);
+    if (active === null || active.status !== "WAITING_FOR_DEPS") continue;
+    const locked = await lockRun(tx, active.run_id);
+    if (locked === null || locked.status !== "WAITING_FOR_DEPS") continue;
+    const gate = await classifyDeps(tx, task.depends_on);
+    if (gate === "ready") {
+      const version = await findWorkflowVersion(tx, locked.workflow_slug, locked.workflow_version);
+      if (version === null) throw new Error(`workflow ${locked.workflow_slug}/${locked.workflow_version} of run ${locked.run_id} is not cached`);
+      await setRunStatus(tx, locked.run_id, "RUNNING", null);
+      await openStage(tx, locked.run_id, version.index, 0);
+      await settleRun(tx, locked.run_id, effects);
+    } else if (gate === "failed") {
+      await failRun(tx, locked, "DEPENDENCY_FAILED", effects);
+    }
+  }
 }
 
 /** Moves PENDING steps of the RUNNING stage to READY when their dependencies are satisfied. */

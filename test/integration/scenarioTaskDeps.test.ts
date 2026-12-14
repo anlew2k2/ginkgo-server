@@ -16,7 +16,7 @@ describe("task depends_on DAG (FD3, FD4)", () => {
   it("exposes get_breakdown_guide", async () => {
     const guide = await h.call("GET", "/breakdown-guide", { token: a.user.token });
     expect(guide.status).toBe(200);
-    expect(guide.body.version).toBe("1.0.0");
+    expect(guide.body.version).toBe("2.0.0");
     expect(guide.body.sizes).toHaveLength(4);
     expect(guide.body.sizes.map((row: { size: string }) => row.size)).toEqual(["S", "M", "L", "XL"]);
   });

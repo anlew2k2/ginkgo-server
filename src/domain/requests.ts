@@ -79,4 +79,11 @@ export interface TaskListQuery {
   status: string | null;
   limit: number;
   cursor: string | null;
+  /** 1 to 32 task ids (API 3.4); unknown or foreign ids are omitted from the reply. Null: no id filter. */
+  taskIds: string[] | null;
+  /** Only tasks whose depends_on lists this task. */
+  dependsOn: string | null;
+  /** RFC 3339 time: only tasks whose updated_at is later. */
+  updatedAfter: string | null;
+  includeQuestionBodies: boolean;
 }

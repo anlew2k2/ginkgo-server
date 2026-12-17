@@ -24,6 +24,7 @@ import {
   decodeUserRelease,
   decodeWorkerRelease,
 } from "../contract/requests.ts";
+import { decodeTaskListQuery, taskListParams } from "../contract/queries.ts";
 import { validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
 import { markdown, noContent, readJsonBody, readOptionalJsonBody } from "./http.ts";
@@ -64,13 +65,6 @@ function idempotencyKey(request: Request, required: boolean): string | null {
   return key;
 }
 
-function listQuery(url: URL): { status: string | null; limit: number; cursor: string | null } {
-  const limitText = url.searchParams.get("limit");
-  const limit = limitText === null ? 50 : Number(limitText);
-  if (!/^[0-9]+$/.test(limitText ?? "50") || limit < 1 || limit > 100) throw invalidRequest("limit must be an integer from 1 to 100");
-  return { status: url.searchParams.get("status"), limit, cursor: url.searchParams.get("cursor") };
-}
-
 const ROUTES: Route[] = [
   {
     method: "GET",
@@ -88,7 +82,11 @@ const ROUTES: Route[] = [
       return json(result.status, result.body);
     }),
   },
-  { method: "GET", pattern: /^\/tasks$/, run: user(async ({ deps, url }, caller) => json(200, await listTasks(deps, caller, listQuery(url)))) },
+  {
+    method: "GET",
+    pattern: /^\/tasks$/,
+    run: user(async ({ deps, url }, caller) => json(200, await listTasks(deps, caller, decodeTaskListQuery(taskListParams(url.searchParams))))),
+  },
   { method: "GET", pattern: /^\/tasks\/([^/]+)$/, run: user(async ({ deps, id }, caller) => json(200, await getTask(deps, caller, id))) },
   {
     method: "PATCH",

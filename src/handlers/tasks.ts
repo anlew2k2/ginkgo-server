@@ -54,7 +54,7 @@ async function requireKnownWorkflow(deps: HandlerDeps, slug: string): Promise<vo
   throw new ApiError("WORKFLOW_UNKNOWN", `unknown workflow ${slug}`, { details: { slugs: entries.map((entry) => entry.slug) } });
 }
 
-async function taskBodies(db: Db, views: readonly TaskView[]): Promise<TaskBody[]> {
+async function taskBodies(db: Db, views: readonly TaskView[], includeQuestionBodies = true): Promise<TaskBody[]> {
   const questions = await openQuestionsOfTasks(
     db,
     views.map((view) => view.task.task_id),
@@ -63,6 +63,7 @@ async function taskBodies(db: Db, views: readonly TaskView[]): Promise<TaskBody[
     taskBody(
       view,
       questions.filter((question) => question.task_id === view.task.task_id),
+      includeQuestionBodies,
     ),
   );
 }
@@ -145,11 +146,14 @@ export async function listTasks(deps: HandlerDeps, user: UserCaller, query: Task
     status,
     after: query.cursor === null ? null : decodeCursor(query.cursor),
     limit: query.limit + 1,
+    taskIds: query.taskIds,
+    dependsOn: query.dependsOn,
+    updatedAfter: query.updatedAfter,
   });
   const page = views.slice(0, query.limit);
   const last = page.at(-1);
   return {
-    tasks: await taskBodies(deps.sql, page),
+    tasks: await taskBodies(deps.sql, page, query.includeQuestionBodies),
     next_cursor: views.length > query.limit && last !== undefined ? encodeCursor(last) : null,
     as_of: asOf.toISOString(),
   };

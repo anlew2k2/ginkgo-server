@@ -11,7 +11,7 @@ Any agent tool (Antigravity, Cursor, Codex, Claude Code, …) may act as the **M
 | `list_workflows` | `GET /workflows` | none |
 | `get_breakdown_guide` | `GET /breakdown-guide` | none |
 | `create_task` | `POST /tasks` | `content`, `workflow`, `priority?`, `depends_on?`, `size?`, `idempotency_key?` |
-| `list_tasks` | `GET /tasks` | `status?`, `limit?`, `cursor?` |
+| `list_tasks` | `GET /tasks` | `status?`, `limit?`, `cursor?`, `task_ids?` (array of 1 to 32 UUIDs), `depends_on?`, `updated_after?`, `include_question_bodies?` |
 | `get_task` | `GET /tasks/{task_id}` | `task_id` |
 | `update_task` | `PATCH /tasks/{task_id}` | `task_id`, `content?`, `priority?`, `workflow?`, `depends_on?`, `size?` |
 | `start_task` | `POST /tasks/{task_id}/start` | `task_id` |

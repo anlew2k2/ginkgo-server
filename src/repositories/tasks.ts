@@ -131,12 +131,19 @@ export interface TaskViewQuery {
   status: TaskStatus | null;
   after: { createdUs: string; taskId: string } | null;
   limit: number;
+  /** API 3.4 filters (protocol §14); omitted means no filter. */
+  taskIds?: readonly string[] | null;
+  dependsOn?: string | null;
+  updatedAfter?: string | null;
 }
 
 /** Task views of one user, newest first, with keyset pagination. */
 export async function listTaskViews(db: Db, query: TaskViewQuery): Promise<TaskView[]> {
   const afterUs = query.after?.createdUs ?? null;
   const afterId = query.after?.taskId ?? null;
+  const taskIds = query.taskIds === undefined || query.taskIds === null ? null : [...query.taskIds];
+  const dependsOn = query.dependsOn ?? null;
+  const updatedAfter = query.updatedAfter ?? null;
   const rows = await db<DbRow[]>`
     with base as (
       select t.*, r.run_id as latest_run_id, r.status as run_status, r.reason as run_reason,
@@ -154,6 +161,9 @@ export async function listTaskViews(db: Db, query: TaskViewQuery): Promise<TaskV
       ) rt on true
       where t.user_id = ${query.userId}
         and (${query.taskId}::uuid is null or t.task_id = ${query.taskId}::uuid)
+        and (${taskIds}::uuid[] is null or t.task_id = any(${taskIds}::uuid[]))
+        and (${dependsOn}::uuid is null or t.depends_on @> array[${dependsOn}::uuid])
+        and (${updatedAfter}::timestamptz is null or t.updated_at > ${updatedAfter}::timestamptz)
     )
     select * from base
     where (${query.status}::text is null or derived_status = ${query.status}::text)

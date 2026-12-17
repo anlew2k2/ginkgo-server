@@ -9,7 +9,7 @@ function rule(size: "S" | "M" | "L" | "XL") {
 
 describe("breakdown guide (FD2 v2.0.0)", () => {
   it("is version 2.0.0 with the four sizes in order", () => {
-    expect(breakdownGuide().version).toBe("2.0.0");
+    expect(breakdownGuide().version).toBe("2.1.0");
     expect(BREAKDOWN_GUIDE.sizes.map((row) => row.size)).toEqual(["S", "M", "L", "XL"]);
   });
 

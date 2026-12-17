@@ -716,7 +716,7 @@ components:
     InputRef:
       type: string
       description: "`task`, `transcript`, `attempts`, `plan`, `stages/<stage_id>`, `deps/<step_key>`"
-      pattern: "^(task|transcript|attempts|plan|stages/[a-z][a-z0-9-]{0,31}|deps/[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127})$"
+      pattern: "^(task|upstream|transcript|attempts|plan|stages/[a-z][a-z0-9-]{0,31}|deps/[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127})$"
 
     ErrorBody:
       type: object

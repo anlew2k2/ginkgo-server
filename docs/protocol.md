@@ -169,6 +169,7 @@ The claim lists, in this order, with `name` = file name under `inputs/`:
 | ref | name | When |
 | --- | --- | --- |
 | `task` | `task.md` | always: task content |
+| `upstream` | `upstream.md` | when the task has `depends_on`: each dependency task with its newest run and that run's result (a DONE dependency may still have an unmerged pull request) |
 | `transcript` | `transcript.md` | always: every question of the run with its answer, oldest first, after those of earlier runs of the same task |
 | `stages/<id>` | `stages/<id>.md` | each closed earlier stage: its stored result |
 | `plan` | `plan.md` | non-plan steps of a stage whose plan step is `DONE`: plan's `result_md` |

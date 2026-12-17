@@ -1,6 +1,7 @@
 // Run operations of a user (O3, O10, O11, NG4): start, cancel, release, history and result.
 import { DEFAULT_LIMITS } from "../config/defaults.ts";
 import { ApiError, invalidState, notFound } from "../domain/errors.ts";
+import { runResultOf } from "../domain/inputs.ts";
 import type { ReleaseInput } from "../domain/requests.ts";
 import type { RunRecord } from "../domain/entities.ts";
 import { isActiveRun, isTerminalRun, type RunStatus } from "../domain/vocabulary.ts";
@@ -157,11 +158,7 @@ export interface RunResultBody {
 
 export async function getRunResult(deps: HandlerDeps, user: UserCaller, runId: string): Promise<RunResultBody> {
   const run = await ownedRun(deps, user, runId);
-  // The last closed stage's result; a stage FAILED by a BLOCKED attempt holds that attempt's report (NG11).
-  const withResult = (await listStages(deps.sql, runId)).filter(
-    (stage) => stage.status === "PASS" || stage.status === "NO_OP" || (stage.status === "FAILED" && stage.result_md !== null),
-  );
-  return { run_id: run.run_id, status: run.status, result_md: withResult.at(-1)?.result_md ?? null };
+  return { run_id: run.run_id, status: run.status, result_md: runResultOf(await listStages(deps.sql, runId)) };
 }
 
 /**

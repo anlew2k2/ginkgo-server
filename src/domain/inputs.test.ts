@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inputRefsFor, renderAttempts, renderTranscript, type InputStep } from "./inputs.ts";
+import { inputRefsFor, renderAttempts, renderTranscript, renderUpstream, runResultOf, type InputStep } from "./inputs.ts";
 
 function step(id: string, partial: Partial<InputStep> = {}): InputStep {
   return { step_id: id, stage_index: 1, ordinal: 0, type: "task", status: "PENDING", depends_on: [], ...partial };
@@ -35,12 +35,48 @@ describe("inputRefsFor", () => {
     ]);
   });
 
+  it("lists upstream after the task when the task depends on others", () => {
+    expect(inputRefsFor({ step: plan, stageSteps: [plan], closedEarlierStages: [], hasUpstream: true }).map((r) => r.ref)).toEqual([
+      "task",
+      "upstream",
+      "transcript",
+      "attempts",
+    ]);
+  });
+
   it("omits plan for the plan step itself and when the plan is not DONE", () => {
     expect(inputRefsFor({ step: plan, stageSteps: [plan], closedEarlierStages: [] }).map((r) => r.ref)).toEqual(["task", "transcript", "attempts"]);
   });
 });
 
 describe("rendering", () => {
+  it("renders each upstream task with its newest run and result", () => {
+    const text = renderUpstream([
+      { task_id: "t-1", content: "# Add the API\n\nbody", run: { run_id: "r-1", status: "DONE", result_md: "PR #4 open, not merged.\n" } },
+      { task_id: "t-2", content: "plain title", run: null },
+    ]);
+    expect(text).toBe(
+      "# Upstream tasks\n\n## Task `t-1` — Add the API\n\nRun `r-1` (DONE)\n\nPR #4 open, not merged.\n\n## Task `t-2` — plain title\n\n_No run._\n\n_No result._\n",
+    );
+    expect(renderUpstream([])).toBe("# Upstream tasks\n\n_None._\n");
+  });
+
+  it("takes a run's result from its last closed stage", () => {
+    expect(
+      runResultOf([
+        { status: "PASS", result_md: "a" },
+        { status: "RUNNING", result_md: null },
+      ]),
+    ).toBe("a");
+    expect(
+      runResultOf([
+        { status: "PASS", result_md: "a" },
+        { status: "FAILED", result_md: "blocked" },
+      ]),
+    ).toBe("blocked");
+    expect(runResultOf([])).toBeNull();
+  });
+
   it("renders the transcript with unanswered questions", () => {
     expect(renderTranscript([])).toBe("# Transcript\n\n_None._\n");
     expect(

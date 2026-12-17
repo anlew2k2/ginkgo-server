@@ -1,6 +1,6 @@
 # Ginkgo server protocol semantics
 
-Companion to `openapi.yaml` (API 3.2). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
+Companion to `openapi.yaml` (API 3.3). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
 
 The server does no Git operation and has no notion of repository, branch or commit (NG2). Branches, commits, pushes and pull requests, when a task needs them, are the agent's work as the workflow instructs; the evidence is in `result.md`.
 

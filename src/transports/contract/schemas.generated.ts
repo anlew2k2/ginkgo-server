@@ -883,7 +883,23 @@ export const CONTRACT_SCHEMA = {
         },
         "cached_tokens": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Input tokens read from the provider's prompt cache."
+        },
+        "cache_write_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Input tokens written to the provider's prompt cache (billed above plain input); absent when the provider does not report it."
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Cost the provider itself reported for the attempt, in US dollars; absent when it reports none."
+        },
+        "invocations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Provider processes the attempt ran (a failed resume or a fallback to the next provider adds one). Token\ncounts and cost are totals over all of them, so the waste of failed invocations is counted; `provider` and\n`model` name the last one.\n"
         }
       }
     },

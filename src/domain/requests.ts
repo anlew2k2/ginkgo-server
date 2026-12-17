@@ -52,6 +52,10 @@ export interface UsageInput {
   input_tokens: number;
   output_tokens: number;
   cached_tokens: number;
+  /** Optional since API 3.3; totals over every provider invocation of the attempt. */
+  cache_write_tokens?: number;
+  cost_usd?: number;
+  invocations?: number;
 }
 
 export interface CompletionInput {

@@ -15,6 +15,7 @@ import {
   STEP_TYPES,
 } from "../domain/vocabulary.ts";
 import { asBoolean, asDate, asInteger, asNullableDate, asNullableOneOf, asNullableString, asOneOf, asRecord, asString, asStringArray } from "../lib/decode.ts";
+import { optionalUsageFields } from "../domain/usage.ts";
 import type { DbRow } from "./db.ts";
 
 export function decodeSettings(row: DbRow): SettingsRecord {
@@ -103,6 +104,7 @@ function decodeUsage(value: unknown): UsageInput | null {
     input_tokens: asInteger(record["input_tokens"], "attempts.usage.input_tokens"),
     output_tokens: asInteger(record["output_tokens"], "attempts.usage.output_tokens"),
     cached_tokens: asInteger(record["cached_tokens"], "attempts.usage.cached_tokens"),
+    ...optionalUsageFields(record, "attempts.usage."),
   };
 }
 

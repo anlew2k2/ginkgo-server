@@ -18,7 +18,7 @@ describe("authentication, tenancy, meta and routing", () => {
   it("serves /meta without a token", async () => {
     const meta = await h.call("GET", "/meta");
     expect(meta.status).toBe(200);
-    expect(meta.body).toEqual({ api_version: "3.2", server_commit: "test-commit", workflows_url: h.site.url });
+    expect(meta.body).toEqual({ api_version: "3.3", server_commit: "test-commit", workflows_url: h.site.url });
   });
 
   it("rejects missing, unknown and wrong-kind tokens with 401", async () => {

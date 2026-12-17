@@ -19,7 +19,7 @@ describe("complete: idempotency, closing rules, shape rules and size", () => {
       outcome: "DONE",
       stage_result: "PASS",
       result_md: "ok",
-      usage: { provider: "claude", model: null, input_tokens: 10, output_tokens: 5, cached_tokens: 0 },
+      usage: { provider: "claude", model: null, input_tokens: 10, output_tokens: 5, cached_tokens: 0, cache_write_tokens: 7, cost_usd: 0.0123, invocations: 2 },
     };
     const first = await complete(h, a.worker.token, work.attempt_id, body);
     expect(first.status).toBe(200);

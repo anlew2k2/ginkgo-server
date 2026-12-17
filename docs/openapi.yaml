@@ -427,16 +427,20 @@ paths:
     get:
       tags: [user]
       operationId: searchRuns
-      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 monitoring-reads task builds this handler"
       summary: |
         The caller's runs across tasks, newest first by (started_at, run_id). Authenticate, then expire lapsed
-        leases and holds of the caller's active runs, then read. Lists carry no result_md and no step content.
-        Each item includes the task priority.
+        leases and holds of the caller's active runs (bounded by the expiry batch), then read. Lists carry no result_md
+        and no step content. Each item includes the task priority. `as_of` is the database time taken before the runs
+        are read: an incremental poller passes status_changed_after = its previous as_of minus an overlap (ginkgo-web
+        uses 60 s) and merges replies by run_id.
       parameters:
         - name: status
           in: query
           required: false
-          schema: { type: string }
+          description: |
+            One or several run statuses, comma-separated (for example `RUNNING,WAITING_FOR_HITL`). An empty or unknown
+            entry answers 400.
+          schema: { type: string, pattern: "^[A-Z_]+(,[A-Z_]+)*$", maxLength: 200 }
         - name: workflow
           in: query
           required: false
@@ -448,18 +452,24 @@ paths:
         - name: started_after
           in: query
           required: false
+          description: Runs started strictly later.
           schema: { type: string, format: date-time }
         - name: started_before
           in: query
           required: false
+          description: Runs started strictly earlier.
           schema: { type: string, format: date-time }
         - name: latest_only
           in: query
           required: false
+          description: |
+            Only each task's newest run (by started_at, then run_id). The newest run is chosen before the other filters
+            apply, so a task whose newest run does not match is absent rather than represented by an older run.
           schema: { type: boolean, default: false }
         - name: status_changed_after
           in: query
           required: false
+          description: Runs whose status_since is strictly later.
           schema: { type: string, format: date-time }
         - name: limit
           in: query
@@ -468,6 +478,7 @@ paths:
         - name: cursor
           in: query
           required: false
+          description: The previous page's next_cursor (opaque); a malformed cursor answers 400.
           schema: { type: string, maxLength: 200 }
       responses:
         "200":
@@ -488,7 +499,6 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /runs/{run_id}/timeline:
@@ -571,14 +581,15 @@ paths:
     get:
       tags: [user]
       operationId: listQuestions
-      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 monitoring-reads task builds this handler"
       summary: |
         Questions of the task, open and closed, by number. Optional run_id. With run_id, every page carries that
-        run's watermark.
+        run's watermark, read in the same snapshot as the page; without it the watermark is null. Authorize first,
+        then expire lapsed leases and holds of the task's runs (A19).
       parameters:
         - name: run_id
           in: query
           required: false
+          description: A run of this task; any other run, including another user's or a missing one, answers 404.
           schema: { $ref: "#/components/schemas/Uuid" }
         - name: limit
           in: query
@@ -587,6 +598,7 @@ paths:
         - name: cursor
           in: query
           required: false
+          description: The previous page's next_cursor (opaque); a malformed cursor answers 400.
           schema: { type: string, maxLength: 200 }
       responses:
         "200":
@@ -609,15 +621,18 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /workers:
     get:
       tags: [user]
       operationId: listWorkers
-      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 monitoring-reads task builds this handler"
-      summary: The caller's workers. Nested runs and attempts only for the caller's tasks. Never token_hash.
+      summary: |
+        The caller's workers, oldest first by (created_at, worker_id), at most 200; `truncated` is true when there
+        are more. Nested runs and attempts only for the caller's tasks, newest first, at most 100 each; the counts
+        cover all of them, and the foreign counts cover other users' tasks the worker carries in share mode.
+        `last_version` is the worker_version of the worker's newest attempt. Authenticate, then expire lapsed leases
+        and holds of the caller's active runs, then read in one snapshot. Never token_hash.
       responses:
         "200":
           description: OK
@@ -636,7 +651,6 @@ paths:
                   as_of: { type: string, format: date-time }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
-        "501": { $ref: "#/components/responses/NotImplemented" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /settings:
@@ -1520,13 +1534,27 @@ components:
               description: First line of the task content, truncated to 200 characters.
             task_status: { $ref: "#/components/schemas/TaskStatus" }
             priority: { $ref: "#/components/schemas/Priority" }
-            status_since: { type: string, format: date-time }
-            current_stage_id: { type: [string, "null"] }
+            status_since:
+              type: string
+              format: date-time
+              description: Run status since (protocol §14), the time of the run's latest status transition, else started_at.
+            current_stage_id:
+              type: [string, "null"]
+              description: Current stage (protocol §14), the RUNNING stage of the run; null when none is open.
             open_question_count: { type: integer, minimum: 0 }
             ready_step_count: { type: integer, minimum: 0 }
-            ready_since: { type: [string, "null"], format: date-time }
-            hold_expires_at: { type: [string, "null"], format: date-time }
-            worker_last_seen_at: { type: [string, "null"], format: date-time }
+            ready_since:
+              type: [string, "null"]
+              format: date-time
+              description: Ready since (protocol §14), the earliest time a currently READY step became READY; null without one.
+            hold_expires_at:
+              type: [string, "null"]
+              format: date-time
+              description: End of the hold while the run is active and held; otherwise null.
+            worker_last_seen_at:
+              type: [string, "null"]
+              format: date-time
+              description: Last seen time of the run's worker (the one `worker` names); null when `worker` is null.
             running_attempt:
               oneOf:
                 - type: "null"

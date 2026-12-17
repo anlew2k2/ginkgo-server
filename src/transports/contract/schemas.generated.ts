@@ -1505,13 +1505,15 @@ export const CONTRACT_SCHEMA = {
             },
             "status_since": {
               "type": "string",
-              "format": "date-time"
+              "format": "date-time",
+              "description": "Run status since (protocol §14), the time of the run's latest status transition, else started_at."
             },
             "current_stage_id": {
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "description": "Current stage (protocol §14), the RUNNING stage of the run; null when none is open."
             },
             "open_question_count": {
               "type": "integer",
@@ -1526,21 +1528,24 @@ export const CONTRACT_SCHEMA = {
                 "string",
                 "null"
               ],
-              "format": "date-time"
+              "format": "date-time",
+              "description": "Ready since (protocol §14), the earliest time a currently READY step became READY; null without one."
             },
             "hold_expires_at": {
               "type": [
                 "string",
                 "null"
               ],
-              "format": "date-time"
+              "format": "date-time",
+              "description": "End of the hold while the run is active and held; otherwise null."
             },
             "worker_last_seen_at": {
               "type": [
                 "string",
                 "null"
               ],
-              "format": "date-time"
+              "format": "date-time",
+              "description": "Last seen time of the run's worker (the one `worker` names); null when `worker` is null."
             },
             "running_attempt": {
               "oneOf": [

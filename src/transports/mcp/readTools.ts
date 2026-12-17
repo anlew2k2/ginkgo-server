@@ -1,7 +1,7 @@
 // MCP tools of the API 3.4 reads (docs/mcp.md): same names and constraints as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { getAttempt, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
 import { asString, type UnknownRecord } from "../../lib/decode.ts";
 
 export type ToolRegistrar = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>) => void;
@@ -38,12 +38,6 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
     async () => searchRuns(deps, user),
   );
   tool(
-    "get_attempt",
-    "One attempt of the caller's task with its result_md (GET /attempts/{attempt_id}).",
-    objectSchema({ attempt_id: UUID }, ["attempt_id"]),
-    async (args) => getAttempt(deps, user, asString(args["attempt_id"], "attempt_id")),
-  );
-  tool(
     "list_questions",
     "Questions of a task, open and closed, by number; optional run_id (GET /tasks/{task_id}/questions).",
     objectSchema({ task_id: UUID, run_id: UUID, limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: CURSOR }, ["task_id"]),
@@ -51,11 +45,5 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
   );
   tool("list_workers", "The caller's workers with the runs and attempts they hold for the caller (GET /workers).", objectSchema({}, []), async () =>
     listWorkers(deps, user),
-  );
-  tool(
-    "get_workflow_version",
-    "A cached workflow version: slug, version, hash, description and index (GET /workflows/{slug}/versions/{version}).",
-    objectSchema({ slug: SLUG, version: VERSION }, ["slug", "version"]),
-    async (args) => getWorkflowVersion(deps, user, asString(args["slug"], "slug"), asString(args["version"], "version")),
   );
 }

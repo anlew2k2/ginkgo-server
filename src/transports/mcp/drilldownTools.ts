@@ -1,13 +1,15 @@
 // MCP tools of the API 3.4 run drill-down reads (docs/mcp.md): same names, inputs and errors as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { getStageResult, getStep } from "../../handlers/runDrilldown.ts";
+import { getAttempt, getStageResult, getStep, getWorkflowVersion } from "../../handlers/runDrilldown.ts";
 import { getRunTimeline } from "../../handlers/runTimeline.ts";
 import { asString } from "../../lib/decode.ts";
 import { decodeTimelineQuery } from "../contract/timelineQuery.ts";
 import type { ToolRegistrar } from "./readTools.ts";
 
 const UUID = { type: "string", format: "uuid" } as const;
+const SLUG = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
+const VERSION = { type: "string", pattern: "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" } as const;
 const STAGE_ID = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
 const STEP_KEY = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127}$" } as const;
 
@@ -44,5 +46,17 @@ export function registerDrilldownTools(tool: ToolRegistrar, deps: HandlerDeps, u
     "One step with its instruction content (PLAN and REPLAN steps; null for DECLARED), its newest 200 attempts and their total (GET /runs/{run_id}/steps/{step_id}).",
     objectSchema({ run_id: UUID, step_id: STEP_KEY }, ["run_id", "step_id"]),
     async (args) => getStep(deps, user, asString(args["run_id"], "run_id"), asString(args["step_id"], "step_id")),
+  );
+  tool(
+    "get_attempt",
+    "One attempt of the caller's task (never by worker) with its result_md (GET /attempts/{attempt_id}).",
+    objectSchema({ attempt_id: UUID }, ["attempt_id"]),
+    async (args) => getAttempt(deps, user, asString(args["attempt_id"], "attempt_id")),
+  );
+  tool(
+    "get_workflow_version",
+    "A cached workflow version: slug, version, hash, description and index as stored; any authenticated user may read it (GET /workflows/{slug}/versions/{version}).",
+    objectSchema({ slug: SLUG, version: VERSION }, ["slug", "version"]),
+    async (args) => getWorkflowVersion(deps, user, asString(args["slug"], "slug"), asString(args["version"], "version")),
   );
 }

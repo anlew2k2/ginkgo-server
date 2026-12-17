@@ -5,11 +5,12 @@ import { notFound } from "../domain/errors.ts";
 import { stageResultKind, type ResultKind } from "../domain/runGraph.ts";
 import type { StageStatus } from "../domain/vocabulary.ts";
 import { inReadSnapshot } from "../repositories/db.ts";
-import { findStageOfRun, listAttemptSummariesOfStep } from "../repositories/drilldown.ts";
+import { findAttemptOfUser } from "../repositories/attempts.ts";
+import { findStageOfRun, findStoredWorkflowVersion, listAttemptSummariesOfStep, type StoredWorkflowVersion } from "../repositories/drilldown.ts";
 import { findStep, listStages, listSteps } from "../repositories/graph.ts";
 import { findRunOfUser } from "../repositories/runs.ts";
 import type { HandlerDeps, UserCaller } from "./context.ts";
-import { authorizeRun } from "./readAccess.ts";
+import { authorizeAttempt, authorizeRun } from "./readAccess.ts";
 import { attemptBody, graphDerivations, stepBody, type AttemptBody, type StepBody } from "./runViews.ts";
 
 /** Attempts a step view lists: the newest ones, oldest first. */
@@ -32,6 +33,11 @@ export interface StepDetailBody extends StepBody {
   content: string | null;
   attempts: AttemptBody[];
   attempts_total: number;
+}
+
+export interface AttemptDetailBody extends AttemptBody {
+  run_id: string;
+  result_md: string | null;
 }
 
 /** GET /runs/{run_id}/stages/{stage_id}/result: the stored result as is, with its result_kind. */
@@ -71,4 +77,28 @@ export async function getStep(deps: HandlerDeps, user: UserCaller, runId: string
       attempts_total: attempts.length,
     };
   });
+}
+
+/**
+ * GET /attempts/{attempt_id}: an attempt of the caller's task (never by worker) with its result_md, after expiring its
+ * run's lapsed work. Its number needs every attempt of its step, read in the same snapshot.
+ */
+export async function getAttempt(deps: HandlerDeps, user: UserCaller, attemptId: string): Promise<AttemptDetailBody> {
+  await authorizeAttempt(deps, user, attemptId);
+  return inReadSnapshot(deps.sql, async (tx) => {
+    const attempt = await findAttemptOfUser(tx, attemptId, user.userId);
+    if (attempt === null) throw notFound("attempt");
+    const derived = graphDerivations([], await listAttemptSummariesOfStep(tx, attempt.run_id, attempt.step_id));
+    return { ...attemptBody(attempt, derived), run_id: attempt.run_id, result_md: attempt.result_md };
+  });
+}
+
+/**
+ * GET /workflows/{slug}/versions/{version}: a cached workflow version as stored. It is not task data, so any
+ * authenticated user may read it; an uncached pair answers 404 and the published site is never fetched (A17).
+ */
+export async function getWorkflowVersion(deps: HandlerDeps, _user: UserCaller, slug: string, version: string): Promise<StoredWorkflowVersion> {
+  const stored = await findStoredWorkflowVersion(deps.sql, slug, version);
+  if (stored === null) throw notFound("workflow version");
+  return stored;
 }

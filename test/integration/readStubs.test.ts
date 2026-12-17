@@ -29,11 +29,9 @@ describe("API 3.4 read routes before their handlers", () => {
     `/tasks/${taskId}/questions`,
     `/tasks/${taskId}/questions?run_id=${runId}`,
     "/workers",
-    `/attempts/${attemptId}`,
-    "/workflows/quick/versions/v1.0.0",
   ];
   /** MCP tools still answering NOT_IMPLEMENTED. */
-  const stubTools = ["search_runs", "list_questions", "list_workers", "get_attempt", "get_workflow_version"];
+  const stubTools = ["search_runs", "list_questions", "list_workers"];
 
   const paths = (): string[] => [
     "/runs",

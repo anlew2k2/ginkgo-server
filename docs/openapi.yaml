@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Ginkgo server API
-  version: "3.1"
+  version: "3.2"
   description: |
     Contract between `ginkgo-server`, its users (REST and MCP) and `ginkgo-worker`.
     Spec: `adrs/harness-sdlc/personal-agentic-software-factory/v3/` (operations.md, workflows.md, decisions.md).
@@ -751,7 +751,7 @@ components:
       type: object
       required: [api_version, server_commit, workflows_url]
       properties:
-        api_version: { type: string, pattern: "^[0-9]+\\.[0-9]+$", examples: ["3.1"] }
+        api_version: { type: string, pattern: "^[0-9]+\\.[0-9]+$", examples: ["3.2"] }
         server_commit: { type: string }
         workflows_url: { type: string, format: uri, description: "Base URL of the published ginkgo-workflows site, without trailing slash" }
 

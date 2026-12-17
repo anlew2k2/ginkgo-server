@@ -18,12 +18,21 @@ export interface RegistryEntry {
 
 export type DeclaredStepType = "plan" | "task" | "synthesis";
 
+/**
+ * Which agent session a step runs in (API 3.2), for the worker only: `continue` (the default) goes on in the run's
+ * session so the agent keeps what it learned; `fresh` starts a session of its own, for a step that must judge
+ * the run's work independently (a review). The server stores it with the index and does not act on it.
+ */
+export type StepSession = "continue" | "fresh";
+
 export interface DeclaredStep {
   id: string;
   type: DeclaredStepType;
   instruction: string;
   depends_on: string[];
   actions: string[];
+  /** Present only when `index.yaml` sets it. */
+  session?: StepSession;
 }
 
 export interface DeclaredStage {
@@ -89,19 +98,24 @@ export function decodeRegistry(value: unknown): RegistryEntry[] {
 function decodeStep(value: unknown, path: string): DeclaredStep {
   const step = asRecord(value, path);
   // `writes_code` (API 2.0) is not a key any more (NG6): an index that still has it is a structure error.
-  onlyKeys(step, ["id", "type", "instruction", "depends_on", "actions"], path);
+  onlyKeys(step, ["id", "type", "instruction", "depends_on", "actions", "session"], path);
   const typeText = asString(step["type"], `${path}.type`);
   if (typeText !== "plan" && typeText !== "task" && typeText !== "synthesis") {
     throw new DecodeError(`${path}.type: unexpected ${JSON.stringify(typeText)}`);
   }
   const dependsOn = idList(step["depends_on"], STEP_ID_PATTERN, `${path}.depends_on`);
   if (typeText !== "task" && dependsOn.length > 0) throw new DecodeError(`${path}: depends_on is for task steps only`);
+  const session = step["session"];
+  if (session !== undefined && session !== "continue" && session !== "fresh") {
+    throw new DecodeError(`${path}.session: unexpected ${JSON.stringify(session)} (continue or fresh)`);
+  }
   return {
     id: matching(step["id"], STEP_ID_PATTERN, `${path}.id`),
     type: typeText,
     instruction: instructionPath(step["instruction"], `${path}.instruction`),
     depends_on: dependsOn,
     actions: idList(step["actions"], ACTION_ID_PATTERN, `${path}.actions`),
+    ...(session === undefined ? {} : { session }),
   };
 }
 

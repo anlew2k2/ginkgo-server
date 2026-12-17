@@ -2,7 +2,7 @@
 
 Endpoint: `/mcp`, Streamable HTTP, stateless (S3). Each request builds a fresh MCP server with `@modelcontextprotocol/server` v2 (`createMcpHandler`). The client sends the same `Authorization: Bearer gk_u_…` header as REST (X1); OAuth is out of scope (X7). The server rejects requests whose `Origin` header is present and not in `GINKGO_MCP_ALLOWED_ORIGINS` (comma-separated; empty means no browser origin is allowed).
 
-Each tool maps to one user operation of `openapi.yaml` (API 3.1) and calls the same handler. Inputs and outputs use the REST field names: a run carries `worker` (`{name}` of the worker holding it, or null: no holder yet, released, hold expired, waiting for an answer, or waiting for task dependencies). A tool returns the REST response body as JSON text in one `text` content item, plus `structuredContent` with the same object. Errors return `isError: true` with the REST `Error` body as JSON text.
+Each tool maps to one user operation of `openapi.yaml` (API 3.2) and calls the same handler. Inputs and outputs use the REST field names: a run carries `worker` (`{name}` of the worker holding it, or null: no holder yet, released, hold expired, waiting for an answer, or waiting for task dependencies). A tool returns the REST response body as JSON text in one `text` content item, plus `structuredContent` with the same object. Errors return `isError: true` with the REST `Error` body as JSON text.
 
 Any agent tool (Antigravity, Cursor, Codex, Claude Code, …) may act as the **MCP client** (intake, breakdown, HITL) while the same family can also be an **execution provider** on a worker (FD1). Read `get_breakdown_guide` before splitting a large brief into a `depends_on` DAG (FD2–FD4).
 

@@ -235,7 +235,7 @@ export const CONTRACT_SCHEMA = {
           "type": "string",
           "pattern": "^[0-9]+\\.[0-9]+$",
           "examples": [
-            "3.1"
+            "3.2"
           ]
         },
         "server_commit": {

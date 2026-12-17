@@ -90,6 +90,16 @@ describe("decodeWorkflowIndex", () => {
     ]);
   });
 
+  it("keeps a step's session only when index.yaml sets it, and rejects other values", () => {
+    const fresh = structuredClone(valid);
+    Object.assign(fresh.stages[0]!.steps[2]!, { session: "fresh" });
+    const decoded = decodeWorkflowIndex(fresh);
+    expect(decoded.stages[0]!.steps[2]!.session).toBe("fresh");
+    expect("session" in decoded.stages[0]!.steps[0]!).toBe(false);
+    Object.assign(fresh.stages[0]!.steps[2]!, { session: "new" });
+    expect(() => decodeWorkflowIndex(fresh)).toThrow(/session: unexpected "new"/);
+  });
+
   it("rejects unknown keys, unsafe paths and stages without one synthesis", () => {
     expect(() => decodeWorkflowIndex({ ...valid, extra: 1 })).toThrow(/unknown key/);
     const writesCode = structuredClone(valid);

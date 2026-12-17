@@ -98,7 +98,7 @@ describe("review regressions", () => {
     expect(again.status).toBe(409);
   });
 
-  it("refuses workflows with reserved declared step ids, declared cycles or writes_code with 503", async () => {
+  it("refuses workflows with reserved declared step ids, declared cycles, writes_code or an unknown session with 503", async () => {
     // A fresh database: the version must not be cached yet.
     const fresh = await createHarness();
     const a = await actors(fresh, "reserved");
@@ -114,8 +114,10 @@ describe("review regressions", () => {
       ],
       // API 3.0 (NG6): `writes_code` is no longer a key of index.yaml.
       ["      - id: edit\n        type: task\n        writes_code: true\n        instruction: steps/only-synthesis.md\n", 503],
+      // API 3.2: `session` is continue or fresh.
+      ["      - id: edit\n        type: task\n        session: later\n        instruction: steps/only-synthesis.md\n", 503],
       // Control: a valid extra step with the same recomputed lock loads, so the 503s above come from the rules.
-      ["      - id: extra\n        type: task\n        instruction: steps/only-synthesis.md\n", 201],
+      ["      - id: extra\n        type: task\n        session: fresh\n        instruction: steps/only-synthesis.md\n", 201],
     ];
     try {
       for (const [extra, expected] of variants) {

@@ -1,6 +1,6 @@
 # Ginkgo server protocol semantics
 
-Companion to `openapi.yaml` (API 3.1). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
+Companion to `openapi.yaml` (API 3.2). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
 
 The server does no Git operation and has no notion of repository, branch or commit (NG2). Branches, commits, pushes and pull requests, when a task needs them, are the agent's work as the workflow instructs; the evidence is in `result.md`.
 
@@ -27,9 +27,12 @@ stages:
         instruction: steps/implement-plan.md
         depends_on: []        # task only
         actions: [review-diff]
+        session: fresh        # optional (API 3.2): continue (default) | fresh
 ```
 
-Allowed keys only: top level `actions`, `stages`; stage `id`, `instruction`, `steps`; step `id`, `type`, `instruction`, `depends_on`, `actions`. The API 2.0 key `writes_code` is gone (NG6): an index that still has it breaks the structural rules like any other unknown key. The version's action catalogue is the union of top-level `actions` and every step's `actions`.
+Allowed keys only: top level `actions`, `stages`; stage `id`, `instruction`, `steps`; step `id`, `type`, `instruction`, `depends_on`, `actions`, `session`. The API 2.0 key `writes_code` is gone (NG6): an index that still has it breaks the structural rules like any other unknown key. The version's action catalogue is the union of top-level `actions` and every step's `actions`.
+
+`session` (API 3.2) tells the worker which agent session runs the step; the server validates and stores it and acts on nothing else. `continue`, the default, goes on in the run's agent session on that worker, so the agent keeps what it learned in earlier steps and after a question to the user. `fresh` starts a session of its own that never becomes the run's session: for a step that must judge the run's work independently, such as a review. A replan synthesis (`<synthesis id>-<n>`) runs with its declared synthesis's `session`; plan and replan nodes continue. Any other value breaks the structural rules.
 
 ### Version file set and hash
 

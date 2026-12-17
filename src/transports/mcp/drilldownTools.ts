@@ -1,12 +1,15 @@
 // MCP tools of the API 3.4 run drill-down reads (docs/mcp.md): same names, inputs and errors as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
+import { getStageResult, getStep } from "../../handlers/runDrilldown.ts";
 import { getRunTimeline } from "../../handlers/runTimeline.ts";
 import { asString } from "../../lib/decode.ts";
 import { decodeTimelineQuery } from "../contract/timelineQuery.ts";
 import type { ToolRegistrar } from "./readTools.ts";
 
 const UUID = { type: "string", format: "uuid" } as const;
+const STAGE_ID = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
+const STEP_KEY = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127}$" } as const;
 
 function objectSchema(properties: Record<string, JsonSchemaType>, required: readonly string[]): JsonSchemaType {
   return { type: "object", additionalProperties: false, properties, required: [...required] };
@@ -29,5 +32,17 @@ export function registerDrilldownTools(tool: ToolRegistrar, deps: HandlerDeps, u
       const { run_id: runId, ...query } = args;
       return getRunTimeline(deps, user, asString(runId, "run_id"), decodeTimelineQuery(query));
     },
+  );
+  tool(
+    "get_stage_result",
+    "Stored result of one stage, with its result_kind: synthesis, blocked_report or none (GET /runs/{run_id}/stages/{stage_id}/result).",
+    objectSchema({ run_id: UUID, stage_id: STAGE_ID }, ["run_id", "stage_id"]),
+    async (args) => getStageResult(deps, user, asString(args["run_id"], "run_id"), asString(args["stage_id"], "stage_id")),
+  );
+  tool(
+    "get_step",
+    "One step with its instruction content (PLAN and REPLAN steps; null for DECLARED), its newest 200 attempts and their total (GET /runs/{run_id}/steps/{step_id}).",
+    objectSchema({ run_id: UUID, step_id: STEP_KEY }, ["run_id", "step_id"]),
+    async (args) => getStep(deps, user, asString(args["run_id"], "run_id"), asString(args["step_id"], "step_id")),
   );
 }

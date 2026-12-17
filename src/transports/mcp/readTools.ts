@@ -1,7 +1,7 @@
 // MCP tools of the API 3.4 reads (docs/mcp.md): same names and constraints as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { getAttempt, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { getAttempt, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
 import { asString, type UnknownRecord } from "../../lib/decode.ts";
 
 export type ToolRegistrar = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>) => void;
@@ -9,7 +9,6 @@ export type ToolRegistrar = (name: string, description: string, schema: JsonSche
 const UUID = { type: "string", format: "uuid" } as const;
 const SLUG = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
 const VERSION = { type: "string", pattern: "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" } as const;
-const STEP_KEY = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127}$" } as const;
 const DATE_TIME = { type: "string", format: "date-time" } as const;
 const CURSOR = { type: "string", maxLength: 200 } as const;
 
@@ -37,18 +36,6 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
       [],
     ),
     async () => searchRuns(deps, user),
-  );
-  tool(
-    "get_stage_result",
-    "Stored result of one stage, with its result_kind (GET /runs/{run_id}/stages/{stage_id}/result).",
-    objectSchema({ run_id: UUID, stage_id: SLUG }, ["run_id", "stage_id"]),
-    async (args) => getStageResult(deps, user, asString(args["run_id"], "run_id"), asString(args["stage_id"], "stage_id")),
-  );
-  tool(
-    "get_step",
-    "One step with its instruction content and newest attempts (GET /runs/{run_id}/steps/{step_id}).",
-    objectSchema({ run_id: UUID, step_id: STEP_KEY }, ["run_id", "step_id"]),
-    async (args) => getStep(deps, user, asString(args["run_id"], "run_id"), asString(args["step_id"], "step_id")),
   );
   tool(
     "get_attempt",

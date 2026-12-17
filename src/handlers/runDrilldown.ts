@@ -1,0 +1,74 @@
+// Run drill-down reads (API 3.4, protocol §14): a stage's stored result, one step with its instruction content and
+// newest attempts, one attempt with its result, and a cached workflow version. Every read of run data authorizes and
+// expires first (A19); the bodies reuse the getRun builders, so the two never drift apart.
+import { notFound } from "../domain/errors.ts";
+import { stageResultKind, type ResultKind } from "../domain/runGraph.ts";
+import type { StageStatus } from "../domain/vocabulary.ts";
+import { inReadSnapshot } from "../repositories/db.ts";
+import { findStageOfRun, listAttemptSummariesOfStep } from "../repositories/drilldown.ts";
+import { findStep, listStages, listSteps } from "../repositories/graph.ts";
+import { findRunOfUser } from "../repositories/runs.ts";
+import type { HandlerDeps, UserCaller } from "./context.ts";
+import { authorizeRun } from "./readAccess.ts";
+import { attemptBody, graphDerivations, stepBody, type AttemptBody, type StepBody } from "./runViews.ts";
+
+/** Attempts a step view lists: the newest ones, oldest first. */
+const STEP_ATTEMPTS_SHOWN = 200;
+
+export interface StageResultBody {
+  run_id: string;
+  stage_id: string;
+  status: StageStatus;
+  opened_at: string;
+  closed_at: string | null;
+  result_kind: ResultKind;
+  result_md: string | null;
+}
+
+export interface StepDetailBody extends StepBody {
+  run_id: string;
+  stage_id: string;
+  /** Instruction content: the stored text of a PLAN or REPLAN step; null for a DECLARED step. */
+  content: string | null;
+  attempts: AttemptBody[];
+  attempts_total: number;
+}
+
+/** GET /runs/{run_id}/stages/{stage_id}/result: the stored result as is, with its result_kind. */
+export async function getStageResult(deps: HandlerDeps, user: UserCaller, runId: string, stageId: string): Promise<StageResultBody> {
+  const run = await authorizeRun(deps, user, runId);
+  const stage = await findStageOfRun(deps.sql, run.run_id, stageId);
+  if (stage === null) throw notFound("stage");
+  return {
+    run_id: run.run_id,
+    stage_id: stage.stage_id,
+    status: stage.status,
+    opened_at: stage.opened_at.toISOString(),
+    closed_at: stage.closed_at?.toISOString() ?? null,
+    result_kind: stageResultKind(stage),
+    result_md: stage.result_md,
+  };
+}
+
+/** GET /runs/{run_id}/steps/{step_id}: the step, its newest attempts and their total, read in one snapshot. */
+export async function getStep(deps: HandlerDeps, user: UserCaller, runId: string, stepId: string): Promise<StepDetailBody> {
+  const { run_id: ownRunId } = await authorizeRun(deps, user, runId);
+  return inReadSnapshot(deps.sql, async (tx) => {
+    if ((await findRunOfUser(tx, ownRunId, user.userId)) === null) throw notFound("run");
+    const step = await findStep(tx, ownRunId, stepId);
+    if (step === null) throw notFound("step");
+    const stage = (await listStages(tx, ownRunId)).find((candidate) => candidate.stage_index === step.stage_index);
+    if (stage === undefined) throw new Error(`step ${stepId} of run ${ownRunId} has no stage ${step.stage_index}`);
+    const attempts = await listAttemptSummariesOfStep(tx, ownRunId, stepId);
+    // Numbers and the result attempt need every attempt of the step; origins need the run's steps.
+    const derived = graphDerivations(await listSteps(tx, ownRunId), attempts);
+    return {
+      ...stepBody(step, derived),
+      run_id: ownRunId,
+      stage_id: stage.stage_id,
+      content: step.content,
+      attempts: attempts.slice(-STEP_ATTEMPTS_SHOWN).map((attempt) => attemptBody(attempt, derived)),
+      attempts_total: attempts.length,
+    };
+  });
+}

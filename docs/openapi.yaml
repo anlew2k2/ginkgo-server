@@ -179,6 +179,10 @@ paths:
         - name: updated_after
           in: query
           required: false
+          description: >-
+            Tasks whose updated_at is strictly later. An updateTask not yet committed when a reply's as_of was taken can
+            carry an earlier updated_at, so poll with updated_after = the previous as_of minus an overlap (ginkgo-web uses
+            60 s) and merge replies by task_id.
           schema: { type: string, format: date-time }
         - name: include_question_bodies
           in: query

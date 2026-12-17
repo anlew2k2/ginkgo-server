@@ -131,7 +131,10 @@ function encodeCursor(view: TaskView): string {
 export interface TaskListBody {
   tasks: TaskBody[];
   next_cursor: string | null;
-  /** Database time taken before the tasks are read, so a later `updated_after` poll from it misses nothing. */
+  /**
+   * Database time taken before the tasks are read. An updateTask not yet committed then can carry an earlier
+   * updated_at, so pollers pass updated_after = previous as_of minus an overlap and merge by task_id (protocol §14).
+   */
   as_of: string;
 }
 

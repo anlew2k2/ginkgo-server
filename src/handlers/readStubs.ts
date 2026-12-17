@@ -1,4 +1,4 @@
-// API 3.4 read operations whose handlers the monitoring-reads and drill-down-reads tasks build (protocol §14).
+// API 3.4 read operations whose handlers the drill-down-reads task builds (protocol §14).
 // Until then each one authenticates (transport), validates its path (router) and resolves ownership of its task,
 // run or attempt with A19, so a foreign id answers 404, and then answers 501 NOT_IMPLEMENTED.
 import { ApiError } from "../domain/errors.ts";
@@ -31,11 +31,6 @@ export async function getStep(deps: HandlerDeps, user: UserCaller, runId: string
 export async function getAttempt(deps: HandlerDeps, user: UserCaller, attemptId: string): Promise<never> {
   await authorizeAttempt(deps, user, attemptId);
   throw notImplemented("getAttempt");
-}
-
-/** GET /workers */
-export async function listWorkers(_deps: HandlerDeps, _user: UserCaller): Promise<never> {
-  throw notImplemented("listWorkers");
 }
 
 /** GET /workflows/{slug}/versions/{version}: a cached version is not task data; any authenticated user may read it. */

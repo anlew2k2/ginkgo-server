@@ -28,7 +28,6 @@ describe("API 3.4 read routes before their handlers", () => {
     `/runs/${runId}/stages/only/result`,
     `/runs/${runId}/steps/only.synthesis`,
     `/attempts/${attemptId}`,
-    "/workers",
     "/workflows/quick/versions/v1.0.0",
     "/workflows/developer/versions/v2.10.0",
   ];
@@ -90,7 +89,6 @@ describe("API 3.4 read routes before their handlers", () => {
       get_stage_result: { run_id: runId, stage_id: "only" },
       get_step: { run_id: runId, step_id: "only.synthesis" },
       get_attempt: { attempt_id: attemptId },
-      list_workers: {},
       get_workflow_version: { slug: "quick", version: "v1.0.0" },
     };
     for (const [name, args] of Object.entries(owned)) {

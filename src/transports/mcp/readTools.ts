@@ -1,8 +1,8 @@
 // MCP tools of the API 3.4 reads (docs/mcp.md): same names and constraints as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { listQuestions, searchRuns } from "../../handlers/monitoringReads.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listWorkers } from "../../handlers/readStubs.ts";
+import { listQuestions, listWorkers, searchRuns } from "../../handlers/monitoringReads.ts";
+import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion } from "../../handlers/readStubs.ts";
 import { decodeQuestionListQuery, decodeRunSearchQuery } from "../contract/monitoringQueries.ts";
 import { asString, type UnknownRecord } from "../../lib/decode.ts";
 

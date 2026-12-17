@@ -1,6 +1,7 @@
-// API 3.4 monitoring reads (protocol §14), shared by REST and MCP: searchRuns and listQuestions. searchRuns expires
-// the caller's own lapsed leases and holds first (bounded by the expiry batch); listQuestions authorizes its task
-// before it expires anything (A19). Another user's work is never expired by these reads.
+// API 3.4 monitoring reads (protocol §14), shared by REST and MCP: searchRuns, listQuestions and listWorkers.
+// searchRuns and listWorkers expire the caller's own lapsed leases and holds first (bounded by the expiry batch);
+// listQuestions authorizes its task before it expires anything (A19). Another user's work is never expired by these
+// reads.
 import { invalidRequest, notFound } from "../domain/errors.ts";
 import type { QuestionListQuery, RunSearchQuery } from "../domain/monitoring.ts";
 import type { Priority, TaskStatus } from "../domain/vocabulary.ts";
@@ -9,6 +10,7 @@ import { questionHistory, type QuestionHistoryRow } from "../repositories/questi
 import { readAsOf, readRunRevision, type Watermark } from "../repositories/revision.ts";
 import { findRunOfUser } from "../repositories/runs.ts";
 import { searchRunRows, type RunListRow } from "../repositories/runSearch.ts";
+import { heldRunsOfWorkers, loadOfWorkers, runningAttemptsOfWorkers, workersOfUser } from "../repositories/workerSummaries.ts";
 import type { HandlerDeps, UserCaller } from "./context.ts";
 import { expireLapsed } from "./engine/expiry.ts";
 import { authorizeTask } from "./readAccess.ts";
@@ -166,6 +168,74 @@ export async function listQuestions(deps: HandlerDeps, user: UserCaller, taskId:
       questions: page.map(questionRecordBody),
       next_cursor: rows.length > query.limit && last !== undefined ? Buffer.from(String(last.question.number), "utf8").toString("base64url") : null,
       watermark: runId === null ? null : (await readRunRevision(tx, runId)).watermark,
+    };
+  });
+}
+
+/** At most this many workers per reply, and this many held runs and running attempts per worker. */
+const WORKER_LIMIT = 200;
+const WORKER_ITEM_LIMIT = 100;
+
+export interface WorkerSummaryBody {
+  worker_id: string;
+  name: string;
+  last_seen_at: string | null;
+  last_version: string | null;
+  created_at: string;
+  held_runs: Array<{ run_id: string; task_id: string; hold_expires_at: string | null }>;
+  held_run_count: number;
+  running_attempts: Array<RunningAttemptBody & { run_id: string }>;
+  running_attempt_count: number;
+  foreign_held_run_count: number;
+  foreign_running_attempt_count: number;
+}
+
+export interface WorkerListBody {
+  workers: WorkerSummaryBody[];
+  truncated: boolean;
+  as_of: string;
+}
+
+/** GET /workers: the caller's workers, oldest first; nested work only of the caller's tasks, other users' work counted. */
+export async function listWorkers(deps: HandlerDeps, user: UserCaller): Promise<WorkerListBody> {
+  await expireLapsed(deps, { userId: user.userId });
+  return inReadSnapshot(deps.sql, async (tx) => {
+    const asOf = await readAsOf(tx);
+    const found = await workersOfUser(tx, user.userId, WORKER_LIMIT + 1);
+    const workers = found.slice(0, WORKER_LIMIT);
+    const ids = workers.map((worker) => worker.worker_id);
+    const held = await heldRunsOfWorkers(tx, user.userId, ids, WORKER_ITEM_LIMIT);
+    const running = await runningAttemptsOfWorkers(tx, user.userId, ids, WORKER_ITEM_LIMIT);
+    const loads = new Map((await loadOfWorkers(tx, user.userId, ids)).map((load) => [load.worker_id, load]));
+    return {
+      workers: workers.map((worker) => {
+        const load = loads.get(worker.worker_id);
+        return {
+          worker_id: worker.worker_id,
+          name: worker.name,
+          last_seen_at: worker.last_seen_at?.toISOString() ?? null,
+          last_version: worker.last_version,
+          created_at: worker.created_at.toISOString(),
+          held_runs: held
+            .filter((run) => run.worker_id === worker.worker_id)
+            .map((run) => ({ run_id: run.run_id, task_id: run.task_id, hold_expires_at: run.hold_expires_at?.toISOString() ?? null })),
+          held_run_count: load?.held_runs ?? 0,
+          running_attempts: running
+            .filter((attempt) => attempt.worker_id === worker.worker_id)
+            .map((attempt) => ({
+              attempt_id: attempt.attempt_id,
+              run_id: attempt.run_id,
+              step_id: attempt.step_id,
+              started_at: attempt.started_at.toISOString(),
+              lease_expires_at: attempt.lease_expires_at.toISOString(),
+            })),
+          running_attempt_count: load?.running_attempts ?? 0,
+          foreign_held_run_count: load?.foreign_held_runs ?? 0,
+          foreign_running_attempt_count: load?.foreign_running_attempts ?? 0,
+        };
+      }),
+      truncated: found.length > WORKER_LIMIT,
+      as_of: asOf.toISOString(),
     };
   });
 }

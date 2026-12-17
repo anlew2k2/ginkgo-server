@@ -45,6 +45,15 @@ export async function findAttempt(db: Db, attemptId: string): Promise<AttemptRec
   return row === undefined ? null : decodeAttempt(row);
 }
 
+/** The attempt if its run's task belongs to the user (tenancy by task, never by worker); no locks. */
+export async function findAttemptOfUser(db: Db, attemptId: string, userId: string): Promise<AttemptRecord | null> {
+  const rows = await db<DbRow[]>`select a.*, a.lease_expires_at <= clock_timestamp() as lease_passed from attempts a
+    join runs r on r.run_id = a.run_id join tasks t on t.task_id = r.task_id
+    where a.attempt_id = ${attemptId} and t.user_id = ${userId}`;
+  const row = rows[0];
+  return row === undefined ? null : decodeAttempt(row);
+}
+
 export async function lockAttempt(db: Db, attemptId: string): Promise<AttemptRecord | null> {
   const rows = await db<DbRow[]>`select a.*, a.lease_expires_at <= clock_timestamp() as lease_passed from attempts a
     where a.attempt_id = ${attemptId} for update`;

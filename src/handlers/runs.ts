@@ -10,26 +10,21 @@ import type { Db } from "../repositories/db.ts";
 import { cancelOpenSteps, listStages, listSteps } from "../repositories/graph.ts";
 import { workerNames } from "../repositories/identity.ts";
 import { closeOpenQuestions, openQuestionsOfRun } from "../repositories/questions.ts";
-import { findActiveRunOfTask, findRunOfUser, insertRun, listRunsOfTask, lockRun, setRunStatus } from "../repositories/runs.ts";
+import { findActiveRunOfTask, insertRun, listRunsOfTask, lockRun, setRunStatus } from "../repositories/runs.ts";
 import { ensureSettings } from "../repositories/settings.ts";
-import { findTask, lockTask } from "../repositories/tasks.ts";
+import { lockTask } from "../repositories/tasks.ts";
 import type { HandlerDeps, UserCaller } from "./context.ts";
-import { expireLapsed } from "./engine/expiry.ts";
 import { releaseHeldRun } from "./engine/release.ts";
 import { openStage, reevaluateDependents, settleRun } from "./engine/runState.ts";
 import { classifyDeps } from "./engine/taskDeps.ts";
 import { queueNotification } from "./notifications.ts";
+import { authorizeRun, authorizeTask } from "./readAccess.ts";
 import { ok, transact } from "./transaction.ts";
 import { runBody, runDetailBody, type RunBody, type RunDetailBody } from "./views.ts";
 import { lockTasksOfUser } from "../repositories/tasks.ts";
 
 function startable(latest: RunRecord | undefined): boolean {
   return latest === undefined || latest.status === "FAILED" || latest.status === "CANCELLED";
-}
-
-async function ownedTask(db: Db, user: UserCaller, taskId: string): Promise<void> {
-  const task = await findTask(db, taskId);
-  if (task === null || task.user_id !== user.userId) throw notFound("task");
 }
 
 /** Run bodies with their worker names, in the order given. */
@@ -51,10 +46,7 @@ async function lockedRunBody(db: Db, runId: string): Promise<RunBody> {
 
 /** POST /tasks/{id}/start: a new run from scratch, pinned to the workflow's current version (O10, WF5). */
 export async function startTask(deps: HandlerDeps, user: UserCaller, taskId: string): Promise<RunBody> {
-  await ownedTask(deps.sql, user, taskId);
-  await expireLapsed(deps, { taskId });
-  const task = await findTask(deps.sql, taskId);
-  if (task === null) throw notFound("task");
+  const task = await authorizeTask(deps, user, taskId);
   if (!startable((await listRunsOfTask(deps.sql, taskId))[0])) throw invalidState("the task is DONE or has an active run");
   const entry = (await deps.catalog.registry()).find((candidate) => candidate.slug === task.workflow_slug);
   if (entry === undefined) {
@@ -107,8 +99,7 @@ export async function startTask(deps: HandlerDeps, user: UserCaller, taskId: str
 
 /** POST /tasks/{id}/cancel (O3): CANCELLING, then CANCELLED once no attempt runs. */
 export async function cancelTask(deps: HandlerDeps, user: UserCaller, taskId: string): Promise<RunBody> {
-  await ownedTask(deps.sql, user, taskId);
-  await expireLapsed(deps, { taskId });
+  await authorizeTask(deps, user, taskId);
   return transact(deps, "cancel", async (tx, effects) => {
     const active = await findActiveRunOfTask(tx, taskId);
     const run = active === null ? null : await lockRun(tx, active.run_id);
@@ -123,22 +114,12 @@ export async function cancelTask(deps: HandlerDeps, user: UserCaller, taskId: st
 }
 
 export async function listRuns(deps: HandlerDeps, user: UserCaller, taskId: string): Promise<{ runs: RunBody[] }> {
-  await ownedTask(deps.sql, user, taskId);
-  await expireLapsed(deps, { taskId });
+  await authorizeTask(deps, user, taskId);
   return { runs: await runBodies(deps.sql, await listRunsOfTask(deps.sql, taskId)) };
 }
 
-async function ownedRun(deps: HandlerDeps, user: UserCaller, runId: string): Promise<RunRecord> {
-  const before = await findRunOfUser(deps.sql, runId, user.userId);
-  if (before === null) throw notFound("run");
-  await expireLapsed(deps, { runIds: [runId] });
-  const run = await findRunOfUser(deps.sql, runId, user.userId);
-  if (run === null) throw notFound("run");
-  return run;
-}
-
 export async function getRun(deps: HandlerDeps, user: UserCaller, runId: string): Promise<RunDetailBody> {
-  const run = await ownedRun(deps, user, runId);
+  const run = await authorizeRun(deps, user, runId);
   const [names, stages, steps, attempts, questions] = await Promise.all([
     workerNames(deps.sql, run.worker_id === null ? [] : [run.worker_id]),
     listStages(deps.sql, runId),
@@ -157,7 +138,7 @@ export interface RunResultBody {
 }
 
 export async function getRunResult(deps: HandlerDeps, user: UserCaller, runId: string): Promise<RunResultBody> {
-  const run = await ownedRun(deps, user, runId);
+  const run = await authorizeRun(deps, user, runId);
   return { run_id: run.run_id, status: run.status, result_md: runResultOf(await listStages(deps.sql, runId)) };
 }
 
@@ -167,7 +148,7 @@ export async function getRunResult(deps: HandlerDeps, user: UserCaller, runId: s
  * LEASE_LOST. A run that no worker holds and that runs nothing is returned unchanged.
  */
 export async function releaseRun(deps: HandlerDeps, user: UserCaller, runId: string, input: ReleaseInput): Promise<RunBody> {
-  await ownedRun(deps, user, runId);
+  await authorizeRun(deps, user, runId);
   return transact(deps, "release", async (tx, effects) => {
     const run = await lockRun(tx, runId);
     if (run === null) throw notFound("run");

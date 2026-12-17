@@ -22,6 +22,7 @@ import {
 import type { HandlerDeps, UserCaller } from "./context.ts";
 import { expireLapsed } from "./engine/expiry.ts";
 import { idempotent, replayIfKnown, type JsonResult } from "./idempotency.ts";
+import { authorizeTask } from "./readAccess.ts";
 import { ok, transact } from "./transaction.ts";
 import { taskBody, type TaskBody } from "./views.ts";
 
@@ -109,7 +110,7 @@ export async function createTask(deps: HandlerDeps, user: UserCaller, input: Tas
 }
 
 export async function getTask(deps: HandlerDeps, user: UserCaller, taskId: string): Promise<TaskBody> {
-  await expireLapsed(deps, { userId: user.userId, taskId });
+  await authorizeTask(deps, user, taskId);
   return loadTask(deps.sql, user.userId, taskId);
 }
 

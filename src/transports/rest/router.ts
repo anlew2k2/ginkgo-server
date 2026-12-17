@@ -12,6 +12,7 @@ import { releaseAttempt } from "../../handlers/engine/release.ts";
 import { runStatuses } from "../../handlers/engine/runStatuses.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
+import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
 import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import {
   decodeAnswers,
@@ -25,17 +26,28 @@ import {
   decodeWorkerRelease,
 } from "../contract/requests.ts";
 import { decodeTaskListQuery, taskListParams } from "../contract/queries.ts";
-import { validateContract } from "../contract/validate.ts";
+import { matchesContract, validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
 import { markdown, noContent, readJsonBody, readOptionalJsonBody } from "./http.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** `components.parameters.StageId` of the contract. */
+const STAGE_ID = /^[a-z][a-z0-9-]{0,31}$/;
+
+/**
+ * How a path capture is validated (protocol §14). `uuid`: a task, run or attempt id; malformed answers 404 (it names
+ * nothing), 400 under /attempts/. `stage` and `step`: malformed answers 404. `slug` and `version`: malformed answers 400.
+ */
+type ParamKind = "uuid" | "stage" | "step" | "slug" | "version";
 
 interface Ctx {
   deps: HandlerDeps;
   request: Request;
   url: URL;
+  /** The first path capture. */
   id: string;
+  /** Every path capture, validated, in order. */
+  params: readonly string[];
 }
 
 type UserHandler = (ctx: Ctx, user: UserCaller) => Promise<Response>;
@@ -44,6 +56,8 @@ type WorkerHandler = (ctx: Ctx, worker: WorkerCaller) => Promise<Response>;
 interface Route {
   method: string;
   pattern: RegExp;
+  /** Kind of each capture; every capture is a `uuid` when absent. */
+  params?: readonly ParamKind[];
   run: (ctx: Ctx) => Promise<Response>;
 }
 
@@ -112,6 +126,30 @@ const ROUTES: Route[] = [
     pattern: /^\/runs\/([^/]+)\/release$/,
     run: user(async ({ deps, request, id }, caller) => json(200, await releaseRun(deps, caller, id, decodeUserRelease(await readOptionalJsonBody(request))))),
   },
+  // API 3.4 reads (protocol §14): 501 NOT_IMPLEMENTED after authentication, path validation and ownership.
+  { method: "GET", pattern: /^\/runs$/, run: user(async ({ deps }, caller) => json(200, await searchRuns(deps, caller))) },
+  { method: "GET", pattern: /^\/runs\/([^/]+)\/timeline$/, run: user(async ({ deps, id }, caller) => json(200, await getRunTimeline(deps, caller, id))) },
+  {
+    method: "GET",
+    pattern: /^\/runs\/([^/]+)\/stages\/([^/]+)\/result$/,
+    params: ["uuid", "stage"],
+    run: user(async ({ deps, params }, caller) => json(200, await getStageResult(deps, caller, params[0] ?? "", params[1] ?? ""))),
+  },
+  {
+    method: "GET",
+    pattern: /^\/runs\/([^/]+)\/steps\/([^/]+)$/,
+    params: ["uuid", "step"],
+    run: user(async ({ deps, params }, caller) => json(200, await getStep(deps, caller, params[0] ?? "", params[1] ?? ""))),
+  },
+  { method: "GET", pattern: /^\/attempts\/([^/]+)$/, run: user(async ({ deps, id }, caller) => json(200, await getAttempt(deps, caller, id))) },
+  { method: "GET", pattern: /^\/tasks\/([^/]+)\/questions$/, run: user(async ({ deps, id }, caller) => json(200, await listQuestions(deps, caller, id))) },
+  { method: "GET", pattern: /^\/workers$/, run: user(async ({ deps }, caller) => json(200, await listWorkers(deps, caller))) },
+  {
+    method: "GET",
+    pattern: /^\/workflows\/([^/]+)\/versions\/([^/]+)$/,
+    params: ["slug", "version"],
+    run: user(async ({ deps, params }, caller) => json(200, await getWorkflowVersion(deps, caller, params[0] ?? "", params[1] ?? ""))),
+  },
   { method: "GET", pattern: /^\/settings$/, run: user(async ({ deps }, caller) => json(200, await getSettings(deps, caller))) },
   {
     method: "PUT",
@@ -153,19 +191,38 @@ const ROUTES: Route[] = [
   },
 ];
 
+/** Validates one path capture by kind (see ParamKind); returns it normalized. */
+function checkParam(kind: ParamKind, value: string, path: string): string {
+  switch (kind) {
+    case "uuid":
+      if (UUID.test(value)) return value.toLowerCase();
+      // Attempt paths answer 400 for a malformed id, as worker operations do; elsewhere such an id names nothing.
+      if (path.startsWith("/attempts/")) throw invalidRequest("the attempt id must be a UUID");
+      throw notFound("resource");
+    case "stage":
+      if (STAGE_ID.test(value)) return value;
+      throw notFound("stage");
+    case "step":
+      if (matchesContract("StepKey", value)) return value;
+      throw notFound("step");
+    case "slug":
+      validateContract("Slug", value, "slug");
+      return value;
+    case "version":
+      validateContract("WorkflowVersion", value, "version");
+      return value;
+  }
+  throw new Error(`unknown path parameter kind ${String(kind)}`);
+}
+
 /** Dispatches a request whose path is relative to /api/v1. `beforeDb` runs before every route except /meta. */
 export async function routeRest(deps: HandlerDeps, request: Request, path: string, beforeDb: () => Promise<void>): Promise<Response> {
   for (const route of ROUTES) {
     const match = route.pattern.exec(path);
     if (match === null || route.method !== request.method) continue;
-    const id = match[1] ?? "";
-    // Worker operations answer 400 for a malformed path id; user operations list no 400, and such an id names nothing.
-    if (match[1] !== undefined && !UUID.test(id)) {
-      if (path.startsWith("/attempts/")) throw invalidRequest("the attempt id must be a UUID");
-      throw notFound("resource");
-    }
+    const params = match.slice(1).map((value, index) => checkParam(route.params?.[index] ?? "uuid", value ?? "", path));
     if (path !== "/meta") await beforeDb();
-    return route.run({ deps, request, url: new URL(request.url), id: id.toLowerCase() });
+    return route.run({ deps, request, url: new URL(request.url), id: params[0] ?? "", params });
   }
   throw notFound("route");
 }

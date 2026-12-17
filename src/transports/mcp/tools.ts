@@ -11,6 +11,7 @@ import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate
 import { decodeTaskListQuery } from "../contract/queries.ts";
 import { CONTRACT_SCHEMA } from "../contract/schemas.generated.ts";
 import { toApiError } from "../contract/responses.ts";
+import { registerReadTools } from "./readTools.ts";
 
 const UUID_SCHEMA = { type: "string", format: "uuid" } as const;
 const SLUG_SCHEMA = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
@@ -179,6 +180,7 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
     objectSchema({ run_id: UUID_SCHEMA, reason: { type: "string", minLength: 1, maxLength: 2000 } }, ["run_id"]),
     async (args) => releaseRun(deps, user, asString(args["run_id"], "run_id"), decodeUserRelease(without(args, "run_id"))),
   );
+  registerReadTools(tool, deps, user);
   tool("get_settings", "Get the caller's shared settings (GET /settings).", empty, async () => getSettings(deps, user));
   tool(
     "update_settings",

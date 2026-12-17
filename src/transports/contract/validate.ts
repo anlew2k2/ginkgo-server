@@ -26,6 +26,11 @@ export function validateContract(name: string, value: unknown, what = "request b
   check(validatorFor(name), value, what);
 }
 
+/** True when `value` matches the named contract schema. */
+export function matchesContract(name: string, value: unknown): boolean {
+  return validatorFor(name)(value);
+}
+
 /**
  * Like `validateContract` for a schema the transports define (for example the decoded query of an operation), which
  * may reference contract schemas as `https://ginkgo.invalid/contract#/$defs/<name>`. `key` caches the compiled schema.

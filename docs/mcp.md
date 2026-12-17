@@ -21,8 +21,18 @@ Any agent tool (Antigravity, Cursor, Codex, Claude Code, …) may act as the **M
 | `get_run` | `GET /runs/{run_id}` | `run_id` |
 | `get_run_result` | `GET /runs/{run_id}/result` | `run_id` |
 | `release_run` | `POST /runs/{run_id}/release` | `run_id`, `reason?` |
+| `search_runs` | `GET /runs` | `status?`, `workflow?`, `workflow_version?`, `started_after?`, `started_before?`, `latest_only?`, `status_changed_after?`, `limit?`, `cursor?` |
+| `get_run_timeline` | `GET /runs/{run_id}/timeline` | `run_id`, `after?`, `limit?` |
+| `get_stage_result` | `GET /runs/{run_id}/stages/{stage_id}/result` | `run_id`, `stage_id` |
+| `get_step` | `GET /runs/{run_id}/steps/{step_id}` | `run_id`, `step_id` |
+| `get_attempt` | `GET /attempts/{attempt_id}` | `attempt_id` |
+| `list_questions` | `GET /tasks/{task_id}/questions` | `task_id`, `run_id?`, `limit?`, `cursor?` |
+| `list_workers` | `GET /workers` | none |
+| `get_workflow_version` | `GET /workflows/{slug}/versions/{version}` | `slug`, `version` |
 | `get_settings` | `GET /settings` | none |
 | `update_settings` | `PUT /settings` | the `SettingsUpdate` fields |
+
+The eight API 3.4 read tools from `search_runs` to `get_workflow_version` return the same `NOT_IMPLEMENTED` error as their REST operations (`501`, protocol §14) until the API 3.4 monitoring-reads and drill-down-reads tasks build their handlers; a foreign or missing id still answers `NOT_FOUND`. `get_run` returns the 3.4 `as_of` and `watermark`, and `list_tasks` the 3.4 filters and `as_of`.
 
 `idempotency_key` replaces the `Idempotency-Key` header, which MCP tools cannot set per call. Worker operations have no MCP tool.
 

@@ -1,7 +1,9 @@
 // MCP tools of the API 3.4 reads (docs/mcp.md): same names and constraints as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { searchRuns } from "../../handlers/monitoringReads.ts";
+import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers } from "../../handlers/readStubs.ts";
+import { decodeRunSearchQuery } from "../contract/monitoringQueries.ts";
 import { asString, type UnknownRecord } from "../../lib/decode.ts";
 
 export type ToolRegistrar = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>) => void;
@@ -36,7 +38,7 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
       },
       [],
     ),
-    async () => searchRuns(deps, user),
+    async (args) => searchRuns(deps, user, decodeRunSearchQuery(args)),
   );
   tool(
     "get_run_timeline",

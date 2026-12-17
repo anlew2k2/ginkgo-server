@@ -9,11 +9,6 @@ function notImplemented(operation: string): ApiError {
   return new ApiError("NOT_IMPLEMENTED", `${operation} is not implemented yet`);
 }
 
-/** GET /runs */
-export async function searchRuns(_deps: HandlerDeps, _user: UserCaller): Promise<never> {
-  throw notImplemented("searchRuns");
-}
-
 /** GET /runs/{run_id}/timeline */
 export async function getRunTimeline(deps: HandlerDeps, user: UserCaller, runId: string): Promise<never> {
   await authorizeRun(deps, user, runId);

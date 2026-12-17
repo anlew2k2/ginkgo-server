@@ -23,8 +23,6 @@ describe("API 3.4 read routes before their handlers", () => {
   });
 
   const paths = (): string[] => [
-    "/runs",
-    "/runs?status=RUNNING&limit=5",
     `/runs/${runId}/timeline`,
     `/runs/${runId}/timeline?after=t0.e0`,
     `/runs/${runId}/stages/only/result`,
@@ -96,7 +94,6 @@ describe("API 3.4 read routes before their handlers", () => {
     expect(names).toEqual(expect.arrayContaining(added));
 
     const owned: Record<string, Record<string, unknown>> = {
-      search_runs: { status: "RUNNING" },
       get_run_timeline: { run_id: runId, after: "t0.e0" },
       get_stage_result: { run_id: runId, stage_id: "only" },
       get_step: { run_id: runId, step_id: "only.synthesis" },

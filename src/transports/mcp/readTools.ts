@@ -1,9 +1,9 @@
 // MCP tools of the API 3.4 reads (docs/mcp.md): same names and constraints as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { searchRuns } from "../../handlers/monitoringReads.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers } from "../../handlers/readStubs.ts";
-import { decodeRunSearchQuery } from "../contract/monitoringQueries.ts";
+import { listQuestions, searchRuns } from "../../handlers/monitoringReads.ts";
+import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listWorkers } from "../../handlers/readStubs.ts";
+import { decodeQuestionListQuery, decodeRunSearchQuery } from "../contract/monitoringQueries.ts";
 import { asString, type UnknownRecord } from "../../lib/decode.ts";
 
 export type ToolRegistrar = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>) => void;
@@ -75,7 +75,7 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
     "list_questions",
     "Questions of a task, open and closed, by number; optional run_id (GET /tasks/{task_id}/questions).",
     objectSchema({ task_id: UUID, run_id: UUID, limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: CURSOR }, ["task_id"]),
-    async (args) => listQuestions(deps, user, asString(args["task_id"], "task_id")),
+    async ({ task_id: taskId, ...query }) => listQuestions(deps, user, asString(taskId, "task_id"), decodeQuestionListQuery(query)),
   );
   tool("list_workers", "The caller's workers with the runs and attempts they hold for the caller (GET /workers).", objectSchema({}, []), async () =>
     listWorkers(deps, user),

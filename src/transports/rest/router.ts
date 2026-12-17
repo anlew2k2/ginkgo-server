@@ -12,8 +12,8 @@ import { releaseAttempt } from "../../handlers/engine/release.ts";
 import { runStatuses } from "../../handlers/engine/runStatuses.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
-import { searchRuns } from "../../handlers/monitoringReads.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers } from "../../handlers/readStubs.ts";
+import { listQuestions, searchRuns } from "../../handlers/monitoringReads.ts";
+import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listWorkers } from "../../handlers/readStubs.ts";
 import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import {
   decodeAnswers,
@@ -26,7 +26,7 @@ import {
   decodeUserRelease,
   decodeWorkerRelease,
 } from "../contract/requests.ts";
-import { decodeRunSearchQuery, runSearchParams } from "../contract/monitoringQueries.ts";
+import { decodeQuestionListQuery, decodeRunSearchQuery, questionListParams, runSearchParams } from "../contract/monitoringQueries.ts";
 import { decodeTaskListQuery, taskListParams } from "../contract/queries.ts";
 import { matchesContract, validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
@@ -148,7 +148,13 @@ const ROUTES: Route[] = [
     run: user(async ({ deps, params }, caller) => json(200, await getStep(deps, caller, params[0] ?? "", params[1] ?? ""))),
   },
   { method: "GET", pattern: /^\/attempts\/([^/]+)$/, run: user(async ({ deps, id }, caller) => json(200, await getAttempt(deps, caller, id))) },
-  { method: "GET", pattern: /^\/tasks\/([^/]+)\/questions$/, run: user(async ({ deps, id }, caller) => json(200, await listQuestions(deps, caller, id))) },
+  {
+    method: "GET",
+    pattern: /^\/tasks\/([^/]+)\/questions$/,
+    run: user(async ({ deps, id, url }, caller) =>
+      json(200, await listQuestions(deps, caller, id, decodeQuestionListQuery(questionListParams(url.searchParams)))),
+    ),
+  },
   { method: "GET", pattern: /^\/workers$/, run: user(async ({ deps }, caller) => json(200, await listWorkers(deps, caller))) },
   {
     method: "GET",

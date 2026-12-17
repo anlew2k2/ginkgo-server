@@ -28,8 +28,6 @@ describe("API 3.4 read routes before their handlers", () => {
     `/runs/${runId}/stages/only/result`,
     `/runs/${runId}/steps/only.synthesis`,
     `/attempts/${attemptId}`,
-    `/tasks/${taskId}/questions`,
-    `/tasks/${taskId}/questions?run_id=${runId}`,
     "/workers",
     "/workflows/quick/versions/v1.0.0",
     "/workflows/developer/versions/v2.10.0",
@@ -74,13 +72,7 @@ describe("API 3.4 read routes before their handlers", () => {
   it("answers 404 for another user's or a missing task, run or attempt before 501", async () => {
     const bob = await actors(h, "stubs-bob");
     const missing = "00000000-0000-4000-8000-000000000000";
-    const foreign = [
-      `/runs/${runId}/timeline`,
-      `/runs/${runId}/stages/only/result`,
-      `/runs/${runId}/steps/only.synthesis`,
-      `/attempts/${attemptId}`,
-      `/tasks/${taskId}/questions`,
-    ];
+    const foreign = [`/runs/${runId}/timeline`, `/runs/${runId}/stages/only/result`, `/runs/${runId}/steps/only.synthesis`, `/attempts/${attemptId}`];
     for (const path of [...foreign, ...foreign.map((owned) => owned.replace(runId, missing).replace(taskId, missing).replace(attemptId, missing))]) {
       const reply = await h.call("GET", path, { token: bob.user.token });
       expect({ path, status: reply.status, code: reply.body.error?.code }).toEqual({ path, status: 404, code: "NOT_FOUND" });
@@ -98,7 +90,6 @@ describe("API 3.4 read routes before their handlers", () => {
       get_stage_result: { run_id: runId, stage_id: "only" },
       get_step: { run_id: runId, step_id: "only.synthesis" },
       get_attempt: { attempt_id: attemptId },
-      list_questions: { task_id: taskId },
       list_workers: {},
       get_workflow_version: { slug: "quick", version: "v1.0.0" },
     };
@@ -107,7 +98,7 @@ describe("API 3.4 read routes before their handlers", () => {
       expect({ name, isError: result.isError, code: result.body.error?.code }).toEqual({ name, isError: true, code: "NOT_IMPLEMENTED" });
     }
     const bob = await actors(h, "stubs-mcp-bob");
-    for (const name of ["get_run_timeline", "get_stage_result", "get_step", "get_attempt", "list_questions"]) {
+    for (const name of ["get_run_timeline", "get_stage_result", "get_step", "get_attempt"]) {
       const result = await callTool(h, bob.user.token, name, owned[name] ?? {});
       expect({ name, code: result.body.error?.code }).toEqual({ name, code: "NOT_FOUND" });
     }

@@ -3,7 +3,7 @@
 // run or attempt with A19, so a foreign id answers 404, and then answers 501 NOT_IMPLEMENTED.
 import { ApiError } from "../domain/errors.ts";
 import type { HandlerDeps, UserCaller } from "./context.ts";
-import { authorizeAttempt, authorizeRun, authorizeTask } from "./readAccess.ts";
+import { authorizeAttempt, authorizeRun } from "./readAccess.ts";
 
 function notImplemented(operation: string): ApiError {
   return new ApiError("NOT_IMPLEMENTED", `${operation} is not implemented yet`);
@@ -31,12 +31,6 @@ export async function getStep(deps: HandlerDeps, user: UserCaller, runId: string
 export async function getAttempt(deps: HandlerDeps, user: UserCaller, attemptId: string): Promise<never> {
   await authorizeAttempt(deps, user, attemptId);
   throw notImplemented("getAttempt");
-}
-
-/** GET /tasks/{task_id}/questions */
-export async function listQuestions(deps: HandlerDeps, user: UserCaller, taskId: string): Promise<never> {
-  await authorizeTask(deps, user, taskId);
-  throw notImplemented("listQuestions");
 }
 
 /** GET /workers */

@@ -16,7 +16,7 @@ function cursorOf(text: string): string {
 
 /** A timestamp read from the database, as the API renders it. */
 function iso(value: unknown): string {
-  if (!(value instanceof Date)) throw new Error(`expected a timestamp, got ${String(value)}`);
+  if (!(value instanceof Date)) throw new Error(`expected a timestamp, got ${JSON.stringify(value)}`);
   return value.toISOString();
 }
 

@@ -69,6 +69,8 @@ export interface StageRecord {
   stage_id: string;
   status: StageStatus;
   result_md: string | null;
+  opened_at: Date;
+  closed_at: Date | null;
 }
 
 export interface StepRecord {
@@ -85,6 +87,8 @@ export interface StepRecord {
   content: string | null;
   status: StepStatus;
   failed_attempts: number;
+  created_at: Date;
+  updated_at: Date;
 }
 
 export interface AttemptRecord {

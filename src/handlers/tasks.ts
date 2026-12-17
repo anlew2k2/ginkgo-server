@@ -7,6 +7,7 @@ import { assertAcyclicTaskDeps, normalizeDependsOn } from "../domain/taskDeps.ts
 import { TASK_STATUSES } from "../domain/vocabulary.ts";
 import { canonicalJson, sha256Hex } from "../lib/hash.ts";
 import type { Db } from "../repositories/db.ts";
+import { readAsOf } from "../repositories/revision.ts";
 import { findActiveRunOfTask, hasAnyRun } from "../repositories/runs.ts";
 import {
   findTasksOfUser,
@@ -24,7 +25,7 @@ import { expireLapsed } from "./engine/expiry.ts";
 import { idempotent, replayIfKnown, type JsonResult } from "./idempotency.ts";
 import { authorizeTask } from "./readAccess.ts";
 import { ok, transact } from "./transaction.ts";
-import { taskBody, type TaskBody } from "./views.ts";
+import { taskBody, upgradeStoredTask, type TaskBody } from "./views.ts";
 
 export interface WorkflowSummary {
   slug: string;
@@ -91,9 +92,9 @@ async function validatedDependsOn(db: Db, userId: string, taskId: string, raw: s
 export async function createTask(deps: HandlerDeps, user: UserCaller, input: TaskCreateInput, key: string | null): Promise<JsonResult> {
   const ref = key === null ? null : { userId: user.userId, operation: "createTask", key, requestHash: sha256Hex(canonicalJson(input)) };
   const replay = await replayIfKnown(deps, ref);
-  if (replay !== null) return replay;
+  if (replay !== null) return { status: replay.status, body: upgradeStoredTask(replay.body) };
   await requireKnownWorkflow(deps, input.workflow);
-  return idempotent(deps, "create-task", ref, async (tx) => {
+  const result = await idempotent(deps, "create-task", ref, async (tx) => {
     await lockUserTaskGraph(tx, user.userId);
     const provisionalId = randomUUID();
     const dependsOn = await validatedDependsOn(tx, user.userId, provisionalId, input.depends_on);
@@ -107,6 +108,7 @@ export async function createTask(deps: HandlerDeps, user: UserCaller, input: Tas
     });
     return { status: 201, body: await loadTask(tx, user.userId, task.task_id) };
   });
+  return { status: result.status, body: upgradeStoredTask(result.body) };
 }
 
 export async function getTask(deps: HandlerDeps, user: UserCaller, taskId: string): Promise<TaskBody> {
@@ -125,10 +127,18 @@ function encodeCursor(view: TaskView): string {
   return Buffer.from(`${view.created_us}:${view.task.task_id}`, "utf8").toString("base64url");
 }
 
-export async function listTasks(deps: HandlerDeps, user: UserCaller, query: TaskListQuery): Promise<{ tasks: TaskBody[]; next_cursor: string | null }> {
+export interface TaskListBody {
+  tasks: TaskBody[];
+  next_cursor: string | null;
+  /** Database time taken before the tasks are read, so a later `updated_after` poll from it misses nothing. */
+  as_of: string;
+}
+
+export async function listTasks(deps: HandlerDeps, user: UserCaller, query: TaskListQuery): Promise<TaskListBody> {
   const status = query.status === null ? null : (TASK_STATUSES.find((candidate) => candidate === query.status) ?? null);
   if (query.status !== null && status === null) throw invalidRequest("status is not a task status");
   await expireLapsed(deps, { userId: user.userId });
+  const asOf = await readAsOf(deps.sql);
   const views = await listTaskViews(deps.sql, {
     userId: user.userId,
     taskId: null,
@@ -138,7 +148,11 @@ export async function listTasks(deps: HandlerDeps, user: UserCaller, query: Task
   });
   const page = views.slice(0, query.limit);
   const last = page.at(-1);
-  return { tasks: await taskBodies(deps.sql, page), next_cursor: views.length > query.limit && last !== undefined ? encodeCursor(last) : null };
+  return {
+    tasks: await taskBodies(deps.sql, page),
+    next_cursor: views.length > query.limit && last !== undefined ? encodeCursor(last) : null,
+    as_of: asOf.toISOString(),
+  };
 }
 
 export async function updateTaskFields(deps: HandlerDeps, user: UserCaller, taskId: string, input: TaskUpdateInput): Promise<TaskBody> {

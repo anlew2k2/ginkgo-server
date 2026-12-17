@@ -74,6 +74,8 @@ export function decodeStage(row: DbRow): StageRecord {
     stage_id: asString(row["stage_id"], "stages.stage_id"),
     status: asOneOf(row["status"], STAGE_STATUSES, "stages.status"),
     result_md: asNullableString(row["result_md"], "stages.result_md"),
+    opened_at: asDate(row["opened_at"], "stages.opened_at"),
+    closed_at: asNullableDate(row["closed_at"], "stages.closed_at"),
   };
 }
 
@@ -92,6 +94,8 @@ export function decodeStep(row: DbRow): StepRecord {
     content: asNullableString(row["content"], "steps.content"),
     status: asOneOf(row["status"], STEP_STATUSES, "steps.status"),
     failed_attempts: asInteger(row["failed_attempts"], "steps.failed_attempts"),
+    created_at: asDate(row["created_at"], "steps.created_at"),
+    updated_at: asDate(row["updated_at"], "steps.updated_at"),
   };
 }
 

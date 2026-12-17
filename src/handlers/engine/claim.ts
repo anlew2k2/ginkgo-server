@@ -1,12 +1,12 @@
-// POST /claims (O2, O8, NG1, NG3, NG8, NG9): one step with its lease. A worker runs at most two attempts at once. It
-// first continues a run it holds, else takes the best unheld run and becomes its holder in the same transaction. A run
+// POST /claims (O2, O8, NG1, NG3, NG8, NG9): one step with its lease. How many attempts a worker runs at once is the
+// worker's own setting (`worker.max_agents` in its settings.yaml); the server sets no limit. It first continues a run it holds, else takes the best unheld run and becomes its holder in the same transaction. A run
 // runs one step at a time. Every claim renews the worker's hold on the run.
-import { LEASE_SECONDS, MAX_RUNNING_ATTEMPTS_PER_WORKER } from "../../config/defaults.ts";
+import { LEASE_SECONDS } from "../../config/defaults.ts";
 import type { RunRecord, StepRecord } from "../../domain/entities.ts";
 import { inputRefsFor, type InputRef } from "../../domain/inputs.ts";
 import type { ClaimInput } from "../../domain/requests.ts";
 import type { StepSource, StepType } from "../../domain/vocabulary.ts";
-import { countRunningAttempts, countRunningAttemptsOfWorker, insertAttempt } from "../../repositories/attempts.ts";
+import { countRunningAttempts, insertAttempt } from "../../repositories/attempts.ts";
 import { lockHeldCandidate, lockUnheldCandidate } from "../../repositories/claims.ts";
 import type { Tx } from "../../repositories/db.ts";
 import { listStages, listSteps, setStepStatus } from "../../repositories/graph.ts";
@@ -117,9 +117,8 @@ async function claimFromRun(tx: Tx, run: RunRecord, worker: WorkerCaller): Promi
 type Picked = { kind: "claimed"; claim: ClaimView } | { kind: "none" } | { kind: "raced"; runId: string };
 
 async function pick(tx: Tx, worker: WorkerCaller, input: ClaimInput, skipped: readonly string[]): Promise<Picked> {
-  // Locks the worker row first: claims of one worker run one after another, so the attempt limit holds.
+  // Locks the worker row first: claims of one worker run one after another.
   await touchWorker(tx, worker.workerId);
-  if ((await countRunningAttemptsOfWorker(tx, worker.workerId)) >= MAX_RUNNING_ATTEMPTS_PER_WORKER) return { kind: "none" };
   const run = (await lockHeldCandidate(tx, worker.workerId, skipped)) ?? (await lockUnheldCandidate(tx, { userId: worker.userId, mode: input.mode }, skipped));
   if (run === null) return { kind: "none" };
   const claim = await claimFromRun(tx, run, worker);

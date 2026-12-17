@@ -43,7 +43,7 @@ describe("lease expiry, failure counting and cancel", () => {
     expect(stepOf(detail, "intake.check").failed_attempts).toBe(1);
     expect(detail.attempts.map((attempt: { status: string }) => attempt.status)).toContain("LEASE_LOST");
 
-    // NG8: the worker runs a second attempt in another run, and no third one.
+    // NG8: the worker runs a second attempt in another run; nothing else is claimable.
     const other = await startTask(h, a.user.token, "simple");
     const otherPlan = await claimStep(h, w, "intake.plan");
     expect(otherPlan.run.run_id).toBe(other.runId);

@@ -12,8 +12,6 @@ export const DEFAULT_LIMITS: Readonly<LimitsInput> = {
 export const LEASE_SECONDS = 300;
 /** Length of a worker's hold on a run, renewed by its claim, heartbeat and complete on that run (NG9). */
 export const HOLD_SECONDS = 3600;
-/** RUNNING attempts one worker may have at once, each in another run (NG8). */
-export const MAX_RUNNING_ATTEMPTS_PER_WORKER = 2;
 /** Lapsed attempts expired per claim or read (protocol §5). */
 export const EXPIRY_BATCH = 20;
 /** Registry cache TTL (WF16). */

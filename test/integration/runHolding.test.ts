@@ -13,7 +13,7 @@ describe("run holding and releases", () => {
     await h.close();
   });
 
-  it("prefers runs it holds, runs at most two attempts, and frees a run that waits for an answer", async () => {
+  it("prefers runs it holds, sets no attempt limit, and frees a run that waits for an answer", async () => {
     const a = await actors(h, "holder");
     const w = a.worker.token;
     const other = await h.createWorker(a.user.userId, "holder-other");
@@ -29,9 +29,9 @@ describe("run holding and releases", () => {
     expect(check.run.run_id).toBe(first.runId);
     const urgentWork = await claimStep(h, w, "only.synthesis");
     expect(urgentWork.run.run_id).toBe(urgent.body.run_id);
+    // NG8: no server limit; the worker takes a third run while it runs two attempts.
     const third = await startTask(h, a.user.token, "quick");
-    expect(await claim(h, w)).toBeNull();
-    const thirdWork = await claimStep(h, other.token, "only.synthesis");
+    const thirdWork = await claimStep(h, w, "only.synthesis");
     expect(thirdWork.run.run_id).toBe(third.runId);
     const runs = await h.call("GET", `/tasks/${urgentTask}/runs`, { token: a.user.token });
     expect(runs.body.runs[0].worker).toEqual({ name: "holder-worker" });

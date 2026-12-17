@@ -102,13 +102,6 @@ export async function markReleased(db: Db, attemptId: string, by: ReleasedBy, re
   await db`update attempts set released_by = ${by}, release_reason = ${reason} where attempt_id = ${attemptId}`;
 }
 
-/** RUNNING attempts of a worker across all runs (NG8). */
-export async function countRunningAttemptsOfWorker(db: Db, workerId: string): Promise<number> {
-  const rows = await db<DbRow[]>`select count(*)::int as count from attempts where worker_id = ${workerId} and status = 'RUNNING'`;
-  const value = rows[0]?.["count"];
-  return typeof value === "number" ? value : 0;
-}
-
 export async function storeCompletionResponse(db: Db, attemptId: string, requestHash: string, response: unknown): Promise<void> {
   await db`update attempts set request_hash = ${requestHash}, response = ${jsonParam(db, response)}::jsonb where attempt_id = ${attemptId}`;
 }

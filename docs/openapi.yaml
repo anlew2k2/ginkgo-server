@@ -19,7 +19,7 @@ info:
     - Step keys are `<stage_id>.<local_id>` and unique within a run. Engine-generated key: replan synthesis
       `<stage>.<synthesis-id>-<r>` (`r` counts replans of the whole run).
     - A worker holds the runs it claims for one hour, renewed by its claims, heartbeats and completes on each run
-      (NG8, NG9); it runs at most two attempts at once, and a run runs one step at a time (NG3). A run that waits for
+      (NG8, NG9); it runs as many attempts at once as its own `worker.max_agents` allows, and a run runs one step at a time (NG3). A run that waits for
       an answer, or whose hold expired, goes back to the pool. The server does no Git operation and knows no repository, branch or commit (NG2): agents do Git work
       as the workflow instructs, with the evidence in `result.md`.
     - API 3.0 removes every Git shape of 2.0 (workspaces, intents, the merge endpoints, MERGE attempts, `git.*`,
@@ -397,7 +397,7 @@ paths:
       tags: [worker]
       operationId: claimWork
       summary: |
-        Claim one step (O2, O8). 204 when the worker already runs two attempts (NG8) or nothing is claimable. Otherwise,
+        Claim one step (O2, O8). 204 when nothing is claimable; the server sets no per-worker attempt limit (NG8). Otherwise,
         first a run this worker holds, else a RUNNING run that no worker holds (filtered by `mode`, I3), which this
         worker then holds; in both cases by task priority (high > medium > low), then earlier run start. Never a step
         of a run that already has a RUNNING attempt (NG3); within a run, the lowest stage, then the lowest ordinal.

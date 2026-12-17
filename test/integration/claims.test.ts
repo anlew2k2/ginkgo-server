@@ -29,7 +29,7 @@ describe("claim order and concurrency", () => {
     expect(await claim(h, a.worker.token)).toBeNull();
   });
 
-  it("never hands out a run twice, two steps of one run, or a third attempt to a worker under parallel claims", async () => {
+  it("never hands out a run twice or two steps of one run under parallel claims", async () => {
     const a = await actors(h, "parallel");
     const workers = await Promise.all([1, 2, 3, 4].map(async (index) => h.createWorker(a.user.userId, `p${index}`)));
     const runs = await Promise.all([1, 2, 3].map(async () => startTask(h, a.user.token)));
@@ -46,22 +46,21 @@ describe("claim order and concurrency", () => {
     }
     expect(claimed).toHaveLength(3);
     expect(new Set(claimed.map((item) => item.run))).toEqual(new Set(runs.map((run) => run.runId)));
-    // NG8: a worker may take several runs, but never runs more than two attempts at once.
-    for (const worker of workers) expect(claimed.filter((item) => item.worker === worker.workerId).length).toBeLessThanOrEqual(2);
     const holders = await h.db.sql`select run_id, worker_id from runs where run_id = any(${runs.map((run) => run.runId)}::uuid[])`;
     for (const row of holders) expect(claimed).toContainEqual(expect.objectContaining({ run: row["run_id"], worker: row["worker_id"] }));
     for (const worker of workers) expect(await claim(h, worker.token)).toBeNull();
   });
 
-  it("runs at most two attempts per worker, also when its claims arrive together (NG8)", async () => {
+  it("sets no per-worker attempt limit: a worker gets one attempt per claim, each in another run (NG8)", async () => {
     const a = await actors(h, "pair");
     const runs = await Promise.all([1, 2, 3].map(async () => startTask(h, a.user.token, "quick")));
     const results = await Promise.all([1, 2, 3, 4].map(async () => h.call("POST", "/claims", { token: a.worker.token, body: { mode: "personal" } })));
     const claimed = results.filter((result) => result.status === 200).map((result) => result.body.run.run_id as string);
-    expect(claimed).toHaveLength(2);
-    expect(new Set(claimed).size).toBe(2);
+    // The worker's settings.yaml `max_agents` is the only limit; the server hands out every claimable run.
+    expect(claimed).toHaveLength(3);
+    expect(new Set(claimed).size).toBe(3);
     const held = await h.db.sql`select count(*)::int as count from runs where worker_id = ${a.worker.workerId}`;
-    expect(held[0]?.["count"]).toBe(2);
+    expect(held[0]?.["count"]).toBe(3);
     expect(runs.map((run) => run.runId)).toEqual(expect.arrayContaining(claimed));
   });
 

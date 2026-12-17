@@ -23,7 +23,7 @@ function objectSchema(properties: Record<string, JsonSchemaType>, required: read
 export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: UserCaller): void {
   tool(
     "search_runs",
-    "The caller's runs across tasks, newest first, with what a board needs: task title and priority, status since, open questions, worker (GET /runs).",
+    "The caller's runs across tasks, newest first, with what a board needs: task title and priority, status since, open questions, worker (GET /runs). status: one or several run statuses, comma-separated.",
     objectSchema(
       {
         status: { type: "string" },

@@ -172,4 +172,55 @@ describe("API 3.4 amended replies", () => {
     expect(replay.status).toBe(201);
     expect(replay.body).toEqual({ ...stored, status_since: "2026-12-01T10:00:00.000Z", latest_run_workflow_version: null });
   });
+
+  it("replays a stored 3.3 body whose open question lacks body_omitted and body_bytes", async () => {
+    const taskId = await createTask(h, a.user.token, "quick");
+    const input = { content: "Stored with a question", workflow: "quick", priority: "medium", depends_on: null, size: null };
+    const question = { number: 1, step_id: "only.synthesis", body: "Café?", opened_at: "2026-12-01T10:05:00.000Z" };
+    const stored = {
+      task_id: taskId,
+      content: "Stored with a question",
+      priority: "medium",
+      workflow: "quick",
+      status: "WAITING_FOR_HITL",
+      reason: "WAITING_FOR_ANSWER",
+      open_questions: [question],
+      latest_run_id: null,
+      depends_on: [],
+      size: null,
+      created_at: "2026-12-01T10:00:00.000Z",
+      updated_at: "2026-12-01T10:00:00.000Z",
+    };
+    await h.db.sql`insert into idempotency_keys (user_id, operation, key, request_hash, status, body)
+      values (${a.user.userId}, 'createTask', 'stored-3.3-question', ${sha256Hex(canonicalJson(input))}, 201, ${h.db.sql.json(stored)}::jsonb)`;
+    const replay = await h.call("POST", "/tasks", {
+      token: a.user.token,
+      body: { content: "Stored with a question", workflow: "quick" },
+      headers: { "idempotency-key": "stored-3.3-question" },
+    });
+    expect(replay.status).toBe(201);
+    expect(replay.body.open_questions).toEqual([{ ...question, body_omitted: false, body_bytes: 6 }]);
+  });
+
+  it("the watermark's event_id is the run's latest event when the run has several", async () => {
+    const { taskId, runId } = await startTask(h, a.user.token, "quick");
+    const asking = await claimStep(h, a.worker.token, "only.synthesis");
+    await complete(h, a.worker.token, asking.attempt_id, { outcome: "NEEDS_HUMAN", result_md: "Which database?" });
+    const answered = await h.call("POST", `/tasks/${taskId}/answers`, {
+      token: a.user.token,
+      body: { answers: [{ question: 1, text: "PostgreSQL" }] },
+      headers: { "idempotency-key": "watermark-events" },
+    });
+    expect(answered.status).toBe(200);
+    const work = await claimStep(h, a.worker.token, "only.synthesis");
+    await done(h, a.worker.token, work.attempt_id, { stage_result: "PASS" });
+
+    const rows = await h.db.sql`select event_id::text as event_id, kind from events where run_id = ${runId} order by event_id`;
+    // Waiting for the answer also returns the run to the pool (RUN_RELEASED by hitl).
+    expect(rows.map((row) => row["kind"])).toEqual(["QUESTION_OPENED", "RUN_RELEASED", "RUN_DONE"]);
+    const detail = await runDetail(h, a.user.token, runId);
+    expect(detail.watermark).toEqual(await maxIds(runId));
+    expect(detail.watermark.event_id).toBe(String(rows[2]?.["event_id"]));
+    expect(BigInt(detail.watermark.event_id)).toBeGreaterThan(BigInt(String(rows[0]?.["event_id"])));
+  });
 });

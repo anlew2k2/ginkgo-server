@@ -71,4 +71,13 @@ describe("originStepIds", () => {
       "b.n": "b.plan",
     });
   });
+
+  it("takes only a DONE synthesis as a REPLAN origin, even when a newer synthesis is READY", () => {
+    const steps = [
+      step("i.synthesis", { type: "synthesis", status: "DONE", updated_at: at(20) }),
+      step("i.synthesis-1", { type: "synthesis", source: "REPLAN", status: "READY", created_at: at(20), updated_at: at(21) }),
+      step("i.y", { source: "REPLAN", created_at: at(22) }),
+    ];
+    expect(originStepIds(steps).get("i.y")).toBe("i.synthesis");
+  });
 });

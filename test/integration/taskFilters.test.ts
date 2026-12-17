@@ -60,7 +60,7 @@ describe("listTasks filters", () => {
     expect((await h.call("GET", "/tasks?depends_on=nope", { token: a.user.token })).status).toBe(400);
   });
 
-  it("updated_after returns tasks edited after the given time; as_of is the time to poll from", async () => {
+  it("updated_after returns tasks edited after the given time; as_of is the database time of the read", async () => {
     const before = await h.call("GET", "/tasks", { token: a.user.token });
     expect(Date.parse(before.body.as_of)).not.toBeNaN();
     expect(await listed(`updated_after=${encodeURIComponent(before.body.as_of)}`)).toEqual([]);
@@ -71,6 +71,17 @@ describe("listTasks filters", () => {
       const reply = await h.call("GET", `/tasks?updated_after=${value}`, { token: a.user.token });
       expect({ value, status: reply.status }).toEqual({ value, status: 400 });
     }
+  });
+
+  it("updated_after is strictly after: a task updated exactly then is excluded", async () => {
+    const [, , t2 = ""] = ids;
+    await h.call("PATCH", `/tasks/${t2}`, { token: a.user.token, body: { priority: "low" } });
+    const rows = await h.db.sql`select to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at
+      from tasks where task_id = ${t2}`;
+    const exact = String(rows[0]?.["at"]);
+    expect(await listed(`task_ids=${t2}&updated_after=${encodeURIComponent(exact)}`)).toEqual([]);
+    const justBefore = new Date(Date.parse(exact) - 1).toISOString();
+    expect(await listed(`task_ids=${t2}&updated_after=${encodeURIComponent(justBefore)}`)).toEqual([t2]);
   });
 
   it("include_question_bodies=false omits bodies but keeps their byte length", async () => {

@@ -12,7 +12,8 @@ import { releaseAttempt } from "../../handlers/engine/release.ts";
 import { runStatuses } from "../../handlers/engine/runStatuses.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { getAttempt, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { getRunTimeline } from "../../handlers/runTimeline.ts";
 import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import {
   decodeAnswers,
@@ -26,6 +27,7 @@ import {
   decodeWorkerRelease,
 } from "../contract/requests.ts";
 import { decodeTaskListQuery, taskListParams } from "../contract/queries.ts";
+import { decodeTimelineQuery, timelineParams } from "../contract/timelineQuery.ts";
 import { matchesContract, validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
 import { markdown, noContent, readJsonBody, readOptionalJsonBody } from "./http.ts";
@@ -128,7 +130,11 @@ const ROUTES: Route[] = [
   },
   // API 3.4 reads (protocol §14): 501 NOT_IMPLEMENTED after authentication, path validation and ownership.
   { method: "GET", pattern: /^\/runs$/, run: user(async ({ deps }, caller) => json(200, await searchRuns(deps, caller))) },
-  { method: "GET", pattern: /^\/runs\/([^/]+)\/timeline$/, run: user(async ({ deps, id }, caller) => json(200, await getRunTimeline(deps, caller, id))) },
+  {
+    method: "GET",
+    pattern: /^\/runs\/([^/]+)\/timeline$/,
+    run: user(async ({ deps, url, id }, caller) => json(200, await getRunTimeline(deps, caller, id, decodeTimelineQuery(timelineParams(url.searchParams))))),
+  },
   {
     method: "GET",
     pattern: /^\/runs\/([^/]+)\/stages\/([^/]+)\/result$/,

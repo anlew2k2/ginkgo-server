@@ -1,7 +1,7 @@
 // MCP tools of the API 3.4 reads (docs/mcp.md): same names and constraints as REST, same handlers.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { getAttempt, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
 import { asString, type UnknownRecord } from "../../lib/decode.ts";
 
 export type ToolRegistrar = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>) => void;
@@ -37,19 +37,6 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
       [],
     ),
     async () => searchRuns(deps, user),
-  );
-  tool(
-    "get_run_timeline",
-    "Status transitions and events of one run after a cursor t<transition_id>.e<event_id> (GET /runs/{run_id}/timeline).",
-    objectSchema(
-      {
-        run_id: UUID,
-        after: { type: "string", pattern: "^t(0|[1-9][0-9]{0,18})\\.e(0|[1-9][0-9]{0,18})$" },
-        limit: { type: "integer", minimum: 1, maximum: 2000 },
-      },
-      ["run_id"],
-    ),
-    async (args) => getRunTimeline(deps, user, asString(args["run_id"], "run_id")),
   );
   tool(
     "get_stage_result",

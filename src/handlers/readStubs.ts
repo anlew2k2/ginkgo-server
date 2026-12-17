@@ -14,12 +14,6 @@ export async function searchRuns(_deps: HandlerDeps, _user: UserCaller): Promise
   throw notImplemented("searchRuns");
 }
 
-/** GET /runs/{run_id}/timeline */
-export async function getRunTimeline(deps: HandlerDeps, user: UserCaller, runId: string): Promise<never> {
-  await authorizeRun(deps, user, runId);
-  throw notImplemented("getRunTimeline");
-}
-
 /** GET /runs/{run_id}/stages/{stage_id}/result */
 export async function getStageResult(deps: HandlerDeps, user: UserCaller, runId: string, _stageId: string): Promise<never> {
   await authorizeRun(deps, user, runId);

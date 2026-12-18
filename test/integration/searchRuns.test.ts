@@ -299,25 +299,43 @@ describe("searchRuns paging over identical start times (AC3)", () => {
     await h.close();
   });
 
-  it("orders runs with the same started_at by run_id descending and visits each once with limit=1", async () => {
-    const a = await actors(h, "ties");
+  /** Starts `count` runs of a fresh user, all at `startedAt` (a fixture), and follows limit=1 pages to the end. */
+  async function traverseTied(name: string, startedAt: string, count: number): Promise<{ expected: string[]; seen: string[]; pages: number }> {
+    const a = await actors(h, name);
     const ids: string[] = [];
-    for (let index = 0; index < 4; index += 1) ids.push((await startTask(h, a.user.token, "simple")).runId);
-    // Fixture: every run starts at the same microsecond.
-    await h.db.sql`update runs set started_at = '2026-02-01T00:00:00.000500Z' where run_id = any(${ids}::uuid[])`;
-    const expected = ids.toSorted().toReversed();
+    for (let index = 0; index < count; index += 1) ids.push((await startTask(h, a.user.token, "simple")).runId);
+    await h.db.sql`update runs set started_at = ${startedAt}::timestamptz where run_id = any(${ids}::uuid[])`;
     const seen: string[] = [];
     let cursor: string | null = null;
     let pages = 0;
     do {
       const query: string = `limit=1${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
       const reply = await h.call("GET", `/runs?${query}`, { token: a.user.token });
-      expect(reply.status).toBe(200);
+      expect({ query, status: reply.status }).toEqual({ query, status: 200 });
       seen.push(...runIdsOf(reply.body));
       cursor = reply.body.next_cursor;
       pages += 1;
     } while (cursor !== null && pages < 10);
-    expect(seen).toEqual(expected);
-    expect(pages).toBe(4);
-  });
+    return { expected: ids.toSorted().toReversed(), seen, pages };
+  }
+
+  const ties: Array<[string, string]> = [
+    ["now", "2026-02-01T00:00:00.000500Z"],
+    ["before the epoch by a microsecond", "1969-12-31T23:59:59.999999Z"],
+    ["long before the epoch", "1601-01-01T00:00:00.000001Z"],
+    ["far in the future at microsecond precision", "2256-01-01T00:00:00.000001Z"],
+    ["at the last supported microsecond", "9999-12-31T23:59:59.999999Z"],
+  ];
+  for (const [label, startedAt] of ties) {
+    it(`visits runs that all start at the same microsecond (${label}) once each with limit=1, ending at null`, async () => {
+      const { expected, seen, pages } = await traverseTied(`ties-${userNameOf(label)}`, startedAt, 3);
+      expect(seen).toEqual(expected);
+      expect(pages).toBe(3);
+    });
+  }
 });
+
+/** A short user name from a test label. */
+function userNameOf(label: string): string {
+  return label.replaceAll(/[^a-z]/g, "").slice(0, 20);
+}

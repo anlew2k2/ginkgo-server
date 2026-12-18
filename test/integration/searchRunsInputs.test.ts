@@ -2,8 +2,9 @@
 // 400 before anything expires, and lazy expiry of the caller's lapsed leases and holds only.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actors, claimStep, startTask, type Actors } from "../helpers/flow.ts";
-import { createHarness, type Harness } from "../helpers/harness.ts";
-import { attemptStatus, cursorOf, holderOf, lapsedHold, must } from "../helpers/monitoring.ts";
+import type { Db } from "../../src/repositories/db.ts";
+import { createHarness, type CallResult, type Harness } from "../helpers/harness.ts";
+import { attemptStatus, cursorOf, holderOf, lapsedHold, must, observe, valueOf, waitForLockWaiter, type Settled } from "../helpers/monitoring.ts";
 
 const runIdsOf = (body: { runs: Array<{ run_id: string }> }): string[] => body.runs.map((run) => run.run_id);
 
@@ -120,6 +121,54 @@ describe("searchRuns status_changed_after boundary (AC2)", () => {
   });
 });
 
+describe("searchRuns as_of is taken before the page is read (AC2 polling)", () => {
+  let h: Harness;
+
+  beforeAll(async () => {
+    h = await createHarness();
+  });
+  afterAll(async () => {
+    await h.close();
+  });
+
+  /** Database time now, in microseconds since the epoch. */
+  async function databaseMicros(db: Db = h.db.sql): Promise<bigint> {
+    const rows = await db`select (extract(epoch from clock_timestamp()) * 1000000)::bigint::text as us`;
+    return BigInt(String(rows[0]?.["us"]));
+  }
+
+  it("stamps as_of before a page read that a writer holds back, at the precision the reply carries", async () => {
+    const a = await actors(h, "stamp");
+    const { runId } = await startTask(h, a.user.token, "simple");
+    const before = await databaseMicros();
+
+    // Barrier: the writer holds `stages`, which only the page statement reads, so the read takes as_of and then waits
+    // in its page statement. The writer notes a database time 5 ms after that wait began and keeps the lock 5 ms
+    // longer, so a stamp taken before the page lies more than 5 ms before the note, and one taken after the page more
+    // than 5 ms after it: the order shows even at the reply's millisecond precision.
+    let read: Promise<Settled<CallResult>> | undefined;
+    let between = 0n;
+    try {
+      await h.db.sql.begin(async (tx) => {
+        await tx`lock table stages in access exclusive mode`;
+        read = observe(h.call("GET", "/runs", { token: a.user.token }));
+        // pg_stat_activity keeps the first 1024 bytes of a statement: match text near the start of the page statement.
+        await waitForLockWaiter(h, "%as task_title,%", 5000);
+        await tx`select pg_sleep(0.005)`;
+        between = await databaseMicros(tx);
+        await tx`select pg_sleep(0.005)`;
+      });
+    } finally {
+      if (read !== undefined) await read;
+    }
+    if (read === undefined) throw new Error("the read never started");
+    const reply = must(valueOf(await read), 200, "read");
+    expect(reply.body.runs.map((run: { run_id: string }) => run.run_id)).toEqual([runId]);
+    const asOf = BigInt(Date.parse(reply.body.as_of)) * 1000n;
+    expect({ asOfAfterStart: asOf >= before - 1000n, asOfBeforeWriterNote: asOf < between }).toEqual({ asOfAfterStart: true, asOfBeforeWriterNote: true });
+  });
+});
+
 describe("searchRuns rejects malformed input before anything expires (AC2, AC4)", () => {
   let h: Harness;
   let a: Actors;
@@ -167,7 +216,11 @@ describe("searchRuns rejects malformed input before anything expires (AC2, AC4)"
       `cursor=${encodeURIComponent(`${validCursor}=`)}`,
       `cursor=${encodeURIComponent(Buffer.from(payload, "utf8").toString("base64"))}`,
       `cursor=${encodeURIComponent(sameBytesVariant(validCursor))}`,
-      `cursor=${cursorOf(`${micros}:${runId.toUpperCase()}`)}`,
+      `cursor=${cursorOf(`${micros}:0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D`)}`,
+      `cursor=${cursorOf(`-0:${runId}`)}`,
+      `cursor=${cursorOf(`-62135596800000001:${runId}`)}`,
+      `cursor=${cursorOf(`253402300800000000:${runId}`)}`,
+      `cursor=${cursorOf(`${"9".repeat(18)}:${runId}`)}`,
       `cursor=${cursorOf(`0${micros}:${runId}`)}`,
       `cursor=${cursorOf(`${payload}\n`)}`,
       `cursor=${cursorOf(`1:${"-".repeat(36)}`)}`,

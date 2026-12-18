@@ -2,7 +2,10 @@
 // A cursor is unpadded base64url of a payload text; only the canonical encoding of a well-formed payload decodes.
 import type { RunStatus } from "./vocabulary.ts";
 
-/** Keyset position of searchRuns: a run's started_at in microseconds since the epoch, then its id. */
+/**
+ * Keyset position of searchRuns: a run's started_at in microseconds since the epoch (signed decimal text, negative
+ * before 1970), then its id.
+ */
 export interface RunPosition {
   startedUs: string;
   runId: string;
@@ -36,7 +39,10 @@ export interface QuestionListQuery {
 /** Largest question number (PostgreSQL integer). */
 export const MAX_QUESTION_NUMBER = 2_147_483_647;
 
-const RUN_POSITION = /^(0|[1-9][0-9]{0,17}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const RUN_POSITION = /^(0|-?[1-9][0-9]{0,17}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+/** Start times a run position may name: 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999Z, in microseconds. */
+const MIN_STARTED_US = -62_135_596_800_000_000n;
+const MAX_STARTED_US = 253_402_300_799_999_999n;
 const QUESTION_POSITION = /^[1-9][0-9]{0,9}$/;
 
 function encodeCursor(payload: string): string {
@@ -58,8 +64,11 @@ export function encodeRunCursor(position: RunPosition): string {
 
 export function decodeRunCursor(cursor: string): RunPosition | null {
   const match = RUN_POSITION.exec(cursorPayload(cursor) ?? "");
-  if (match === null) return null;
-  return { startedUs: match[1] ?? "", runId: match[2] ?? "" };
+  const startedUs = match?.[1];
+  if (match === null || startedUs === undefined) return null;
+  const micros = BigInt(startedUs);
+  if (micros < MIN_STARTED_US || micros > MAX_STARTED_US) return null;
+  return { startedUs, runId: match[2] ?? "" };
 }
 
 export function encodeQuestionCursor(number: number): string {

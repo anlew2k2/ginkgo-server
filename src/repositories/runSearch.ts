@@ -5,6 +5,7 @@
 import type { RunRecord } from "../domain/entities.ts";
 import { ACTIVE_RUN_STATUSES, PRIORITIES, TASK_STATUSES, type Priority, type RunStatus, type TaskStatus } from "../domain/vocabulary.ts";
 import { asDate, asInteger, asNullableDate, asNullableString, asOneOf, asString } from "../lib/decode.ts";
+import { isoFromEpochMicros } from "../lib/timestamp.ts";
 import type { Db, DbRow } from "./db.ts";
 import { decodeRun } from "./rows.ts";
 
@@ -53,7 +54,8 @@ export interface RunSearchFilter {
 /** The caller's runs matching the filter, newest first. */
 export async function searchRunRows(db: Db, filter: RunSearchFilter): Promise<RunListRow[]> {
   const statuses = filter.statuses === null ? null : [...filter.statuses];
-  const afterUs = filter.after?.startedUs ?? null;
+  // The exact start of the cursor's run as UTC text: PostgreSQL parses it without the rounding of interval arithmetic.
+  const afterAt = filter.after === null ? null : isoFromEpochMicros(filter.after.startedUs);
   const afterId = filter.after?.runId ?? null;
   const rows = await db<DbRow[]>`
     select r.*,
@@ -93,8 +95,7 @@ export async function searchRunRows(db: Db, filter: RunSearchFilter): Promise<Ru
       and (${filter.startedBefore}::timestamptz is null or r.started_at < ${filter.startedBefore}::timestamptz)
       and (not ${filter.latestOnly}::boolean or r.run_id = lr.run_id)
       and (${filter.statusChangedAfter}::timestamptz is null or coalesce(rt.at, r.started_at) > ${filter.statusChangedAfter}::timestamptz)
-      and (${afterUs}::bigint is null
-        or (r.started_at, r.run_id) < (timestamptz 'epoch' + ${afterUs}::bigint * interval '1 microsecond', ${afterId}::uuid))
+      and (${afterAt}::timestamptz is null or (r.started_at, r.run_id) < (${afterAt}::timestamptz, ${afterId}::uuid))
     order by r.started_at desc, r.run_id desc
     limit ${filter.limit}`;
   return rows.map(decodeRunListRow);

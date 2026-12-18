@@ -46,3 +46,35 @@ export async function holderOf(h: Harness, runId: string): Promise<string | null
 export async function lapsedHold(h: Harness, runId: string, workerId: string): Promise<void> {
   await h.db.sql`update runs set worker_id = ${workerId}, hold_expires_at = clock_timestamp() - interval '1 second' where run_id = ${runId}`;
 }
+
+/** How a promise settled: its value, or the error it rejected with. */
+export type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/** Observes a promise's settlement at once, so its rejection is never unhandled; await the result to join it. */
+export function observe<T>(promise: Promise<T>): Promise<Settled<T>> {
+  return promise.then(
+    (value): Settled<T> => ({ ok: true, value }),
+    (error: unknown): Settled<T> => ({ ok: false, error }),
+  );
+}
+
+/** The value of a settled promise, or its original error rethrown. */
+export function valueOf<T>(settled: Settled<T>): T {
+  if (settled.ok) return settled.value;
+  throw settled.error instanceof Error ? settled.error : new Error("the observed promise rejected", { cause: settled.error });
+}
+
+/**
+ * Waits until exactly one backend of the test database waits on a lock while running a statement whose text matches
+ * the SQL `like` pattern. Bounded: throws after `timeoutMs` instead of hanging.
+ */
+export async function waitForLockWaiter(h: Harness, pattern: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const rows = await h.db.sql`select count(*)::int as waiting from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock' and query like ${pattern}`;
+    if (rows[0]?.["waiting"] === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`no statement like ${pattern} waited on a lock within ${timeoutMs} ms`);
+}

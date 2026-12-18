@@ -258,11 +258,11 @@ API 3.4 adds reads for ginkgo-web and amends existing replies. It is additive: n
 
 **Revision of `getRun`.** `getRun` authorizes and expires first, then reads the run, its graph, its open questions and its watermark in one read-only `REPEATABLE READ` transaction without row locks, so the watermark matches the data returned. `as_of` is taken in the same transaction.
 
-**Derived fields.** Never stored.
+**Derived fields.** Never stored; times compare at the database's microsecond precision.
 
 - `Stage.result_kind`: `synthesis` for `PASS` or `NO_OP`; `blocked_report` for `FAILED` with a stored report (NG11); otherwise `none`. `opened_at`/`closed_at` are the stage row's times.
-- `Step.origin_step_id`: null for `DECLARED`; for `PLAN` the same-stage `plan` step; for `REPLAN` (nodes and the new synthesis) the same-stage `DONE` synthesis with the latest `updated_at` not after this step's `created_at` (the synthesis turns `DONE`, then the replan inserts its steps in the same transaction).
-- `Step.result_attempt_id`: the newest `DONE` or `NO_OP` attempt of the step by `finished_at`, then `started_at` (the attempt whose `result_md` section 10 serves), or null.
+- `Step.origin_step_id`: null for `DECLARED`; for `PLAN` the same-stage `plan` step; for `REPLAN` (nodes and the new synthesis) the same-stage `DONE` synthesis with the latest `updated_at` not after this step's `created_at` (the synthesis turns `DONE`, then the replan inserts its steps in the same transaction), the lowest `ordinal` on a tie.
+- `Step.result_attempt_id`: the newest `DONE` or `NO_OP` attempt of the step by `finished_at`, then `started_at`, then the smaller `attempt_id` (the attempt whose `result_md` section 10 serves), or null.
 - `Attempt.number`: position of the attempt in its step by `started_at`, then `attempt_id`, from 1. `released_by` and `release_reason` are what a release recorded (section 7).
 - `Task.status_since`: `created_at` without a run; otherwise the time of the newest run's latest status transition. `Task.latest_run_workflow_version`: the newest run's pinned version, or null.
 - `Question.body_bytes`: UTF-8 byte length of the stored body. `body_omitted` is true only when the caller asked for no bodies; `body` is then `""`.

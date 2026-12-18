@@ -2,13 +2,41 @@
 // REST inputs under the same names and return the REST bodies and error codes.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actors, claimStep, complete, startTask, type Actors } from "../helpers/flow.ts";
-import { createHarness, type CallResult, type Harness } from "../helpers/harness.ts";
+import { createHarness, type Harness } from "../helpers/harness.ts";
 import { callTool, rpc } from "../helpers/mcp.ts";
+import { must } from "../helpers/monitoring.ts";
 
-function must(reply: CallResult, status: number, what: string): CallResult {
-  if (reply.status !== status) throw new Error(`${what}: expected ${status}, got ${reply.status} ${reply.text}`);
-  return reply;
-}
+const UUID = { type: "string", format: "uuid" };
+const CURSOR = { type: "string", maxLength: 200 };
+const DATE_TIME = { type: "string", format: "date-time" };
+const LIMIT = { type: "integer", minimum: 1, maximum: 100 };
+
+/** The input schemas the three tools advertise (docs/mcp.md); validation must not change them. */
+const ADVERTISED: Record<string, unknown> = {
+  search_runs: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      status: { type: "string" },
+      workflow: { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" },
+      workflow_version: { type: "string", pattern: "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+      started_after: DATE_TIME,
+      started_before: DATE_TIME,
+      latest_only: { type: "boolean" },
+      status_changed_after: DATE_TIME,
+      limit: LIMIT,
+      cursor: CURSOR,
+    },
+    required: [],
+  },
+  list_questions: {
+    type: "object",
+    additionalProperties: false,
+    properties: { task_id: UUID, run_id: UUID, limit: LIMIT, cursor: CURSOR },
+    required: ["task_id"],
+  },
+  list_workers: { type: "object", additionalProperties: false, properties: {}, required: [] },
+};
 
 /** A reply without its read time, which differs between two calls. */
 function withoutAsOf(body: Record<string, unknown>): Record<string, unknown> {
@@ -85,11 +113,57 @@ describe("monitoring reads over MCP (AC8)", () => {
     expect(tool.body.workers[0].running_attempt_count).toBe(1);
   });
 
+  it("advertises the documented input schemas", async () => {
+    const tools = await rpc(h, a.user.token, "tools/list", {});
+    const advertised = Object.fromEntries(
+      tools.message.result.tools
+        .filter((tool: { name: string }) => tool.name in ADVERTISED)
+        .map((tool: { name: string; inputSchema: unknown }) => [tool.name, tool.inputSchema]),
+    );
+    expect(advertised).toEqual(ADVERTISED);
+  });
+
+  it("answers a structured INVALID_REQUEST to arguments the advertised schema rejects", async () => {
+    const rejected: Array<[string, Record<string, unknown>]> = [
+      ["search_runs", { limit: "5" }],
+      ["search_runs", { limit: 0 }],
+      ["search_runs", { limit: 101 }],
+      ["search_runs", { limit: 1.5 }],
+      ["search_runs", { latest_only: "true" }],
+      ["search_runs", { status: 7 }],
+      ["search_runs", { workflow: "Quick" }],
+      ["search_runs", { workflow_version: "1.0.0" }],
+      ["search_runs", { started_after: "yesterday" }],
+      ["search_runs", { cursor: "a".repeat(201) }],
+      ["search_runs", { colour: "red" }],
+      ["list_questions", {}],
+      ["list_questions", { run_id: runId }],
+      ["list_questions", { task_id: "nope" }],
+      ["list_questions", { task_id: 7 }],
+      ["list_questions", { task_id: taskId, limit: 0 }],
+      ["list_questions", { task_id: taskId, run_id: "nope" }],
+      ["list_questions", { task_id: taskId, extra: true }],
+      ["list_workers", { verbose: true }],
+    ];
+    for (const [name, args] of rejected) {
+      const result = await callTool(h, a.user.token, name, args);
+      expect({ name, args, isError: result.isError, code: result.body.error?.code }).toEqual({ name, args, isError: true, code: "INVALID_REQUEST" });
+    }
+  });
+
+  it("leaves the SDK's own validation of the other tools as it was", async () => {
+    const result = await callTool(h, a.user.token, "get_run", { run_id: 7 });
+    expect(result.isError).toBe(true);
+    expect(result.body.error).toBeUndefined();
+    expect(typeof result.body.text).toBe("string");
+  });
+
   it("answers INVALID_REQUEST to inputs the contract rejects and NOT_FOUND to ids the caller does not own", async () => {
     const invalid: Array<[string, Record<string, unknown>]> = [
       ["search_runs", { status: "FOO" }],
       ["search_runs", { status: "RUNNING,TODO" }],
       ["search_runs", { cursor: "garbage" }],
+      ["search_runs", { started_after: "0000-01-01T00:00:00Z" }],
       ["list_questions", { task_id: taskId, cursor: "garbage" }],
     ];
     for (const [name, args] of invalid) {

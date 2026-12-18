@@ -6,7 +6,17 @@ import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion
 import { decodeQuestionListQuery, decodeRunSearchQuery } from "../contract/monitoringQueries.ts";
 import { asString, type UnknownRecord } from "../../lib/decode.ts";
 
-export type ToolRegistrar = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>) => void;
+/** `validatesArguments`: the tool checks its arguments against its schema itself and answers INVALID_REQUEST. */
+export type ToolRegistrar = (
+  name: string,
+  description: string,
+  schema: JsonSchemaType,
+  run: (args: UnknownRecord) => Promise<unknown>,
+  options?: { validatesArguments: boolean },
+) => void;
+
+/** The monitoring tools answer malformed arguments as their REST operations do: a structured INVALID_REQUEST. */
+const VALIDATES_ARGUMENTS = { validatesArguments: true } as const;
 
 const UUID = { type: "string", format: "uuid" } as const;
 const SLUG = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
@@ -39,6 +49,7 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
       [],
     ),
     async (args) => searchRuns(deps, user, decodeRunSearchQuery(args)),
+    VALIDATES_ARGUMENTS,
   );
   tool(
     "get_run_timeline",
@@ -76,9 +87,14 @@ export function registerReadTools(tool: ToolRegistrar, deps: HandlerDeps, user: 
     "Questions of a task, open and closed, by number; optional run_id (GET /tasks/{task_id}/questions).",
     objectSchema({ task_id: UUID, run_id: UUID, limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: CURSOR }, ["task_id"]),
     async ({ task_id: taskId, ...query }) => listQuestions(deps, user, asString(taskId, "task_id"), decodeQuestionListQuery(query)),
+    VALIDATES_ARGUMENTS,
   );
-  tool("list_workers", "The caller's workers with the runs and attempts they hold for the caller (GET /workers).", objectSchema({}, []), async () =>
-    listWorkers(deps, user),
+  tool(
+    "list_workers",
+    "The caller's workers with the runs and attempts they hold for the caller (GET /workers).",
+    objectSchema({}, []),
+    async () => listWorkers(deps, user),
+    VALIDATES_ARGUMENTS,
   );
   tool(
     "get_workflow_version",

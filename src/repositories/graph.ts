@@ -78,11 +78,14 @@ export async function cancelOpenSteps(db: Db, runId: string, keepRunning: boolea
       and (not ${keepRunning}::boolean or status <> 'RUNNING')`;
 }
 
-/** `result_md` of the last DONE or NO_OP attempt of a step (protocol §10). */
+/**
+ * `result_md` of the step's result attempt (protocol §10): the DONE or NO_OP attempt with the latest finished_at, then
+ * started_at, then the smaller attempt_id, compared in SQL at full precision; the same order as `result_attempt_id`.
+ */
 export async function stepResult(db: Db, runId: string, stepId: string): Promise<string | null> {
   const rows = await db<DbRow[]>`select result_md from attempts
     where run_id = ${runId} and step_id = ${stepId} and status in ('DONE', 'NO_OP')
-    order by finished_at desc, started_at desc limit 1`;
+    order by finished_at desc, started_at desc, attempt_id limit 1`;
   const value = rows[0]?.["result_md"];
   return typeof value === "string" ? value : null;
 }

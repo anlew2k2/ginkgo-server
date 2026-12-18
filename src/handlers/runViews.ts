@@ -1,7 +1,7 @@
 // Run detail bodies of the contract (RunDetail, Stage, Step, Attempt), with the API 3.4 derived fields.
 import type { AttemptRecord, QuestionRecord, RunRecord, StageRecord, StepRecord } from "../domain/entities.ts";
 import type { UsageInput } from "../domain/requests.ts";
-import { attemptNumbers, originStepIds, resultAttemptIds, stageResultKind, type ResultKind } from "../domain/runGraph.ts";
+import { stageResultKind, type GraphDerivations, type ResultKind } from "../domain/runGraph.ts";
 import type { AttemptStatus, FailureCause, ReleasedBy, StageStatus, StepSource, StepStatus, StepType } from "../domain/vocabulary.ts";
 import type { RunRevision, Watermark } from "../repositories/revision.ts";
 import { questionView, runBody, type QuestionView, type RunBody } from "./views.ts";
@@ -58,17 +58,6 @@ export interface RunDetailBody extends RunBody {
   watermark: Watermark;
 }
 
-/** Derivations a step or attempt body needs from the whole run (protocol §14). */
-export interface GraphDerivations {
-  origins: ReadonlyMap<string, string | null>;
-  results: ReadonlyMap<string, string>;
-  numbers: ReadonlyMap<string, number>;
-}
-
-export function graphDerivations(steps: readonly StepRecord[], attempts: readonly AttemptRecord[]): GraphDerivations {
-  return { origins: originStepIds(steps), results: resultAttemptIds(attempts), numbers: attemptNumbers(attempts) };
-}
-
 export function stepBody(step: StepRecord, derived: GraphDerivations): StepBody {
   return {
     step_id: step.step_id,
@@ -113,11 +102,12 @@ export interface RunGraph {
   attempts: readonly AttemptRecord[];
   openQuestions: readonly QuestionRecord[];
   revision: RunRevision;
+  /** Derived fields, computed in SQL at full timestamp precision (repositories/graphDerivations.ts). */
+  derived: GraphDerivations;
 }
 
 export function runDetailBody(run: RunRecord, workerName: string | null, graph: RunGraph): RunDetailBody {
-  const { stages, steps, attempts } = graph;
-  const derived = graphDerivations(steps, attempts);
+  const { stages, steps, attempts, derived } = graph;
   // A DONE run that opened fewer stages than its workflow has was finished early by its last stage's synthesis.
   const earlyStage = run.status === "DONE" && stages.length < run.stage_count ? (stages.at(-1)?.stage_id ?? null) : null;
   return {

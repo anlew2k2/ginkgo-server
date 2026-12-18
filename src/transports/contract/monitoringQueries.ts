@@ -1,9 +1,11 @@
 // Query decoders of the API 3.4 monitoring reads, shared by REST (URL search parameters) and MCP (tool arguments):
-// one schema, then typed values (protocol §14).
-import type { QuestionListQuery, RunSearchQuery } from "../../domain/monitoring.ts";
+// one schema, then typed values (protocol §14). Times become canonical UTC with microseconds and cursors become
+// positions here, so a malformed input answers 400 before any handler expires anything.
+import { decodeQuestionCursor, decodeRunCursor, type QuestionListQuery, type RunPosition, type RunSearchQuery } from "../../domain/monitoring.ts";
 import { invalidRequest } from "../../domain/errors.ts";
 import { RUN_STATUSES, type RunStatus } from "../../domain/vocabulary.ts";
 import { asBoolean, asInteger, asNullableString, type UnknownRecord } from "../../lib/decode.ts";
+import { canonicalUtc } from "../../lib/timestamp.ts";
 import { CONTRACT_SCHEMA_ID } from "./schemas.generated.ts";
 import { validateSchema } from "./validate.ts";
 
@@ -48,6 +50,35 @@ function limitOf(input: UnknownRecord): number {
   return input["limit"] === undefined ? 50 : asInteger(input["limit"], "limit");
 }
 
+/** A time filter as canonical UTC; 400 for a time the server cannot compare exactly (see `canonicalUtc`). */
+function timeOf(input: UnknownRecord, name: string): string | null {
+  const text = asNullableString(input[name], name);
+  if (text === null) return null;
+  const canonical = canonicalUtc(text);
+  if (canonical === null) {
+    throw invalidRequest(
+      `${name} must be an RFC 3339 time with at most microsecond precision, no leap second, an offset within ±23:59, and a UTC year from 1 to 9999`,
+    );
+  }
+  return canonical;
+}
+
+function runPositionOf(input: UnknownRecord): RunPosition | null {
+  const cursor = asNullableString(input["cursor"], "cursor");
+  if (cursor === null) return null;
+  const position = decodeRunCursor(cursor);
+  if (position === null) throw invalidRequest("cursor is not valid");
+  return position;
+}
+
+function questionPositionOf(input: UnknownRecord): number {
+  const cursor = asNullableString(input["cursor"], "cursor");
+  if (cursor === null) return 0;
+  const number = decodeQuestionCursor(cursor);
+  if (number === null) throw invalidRequest("cursor is not valid");
+  return number;
+}
+
 /** Validates the decoded searchRuns inputs (MCP arguments, or REST parameters after `runSearchParams`). */
 export function decodeRunSearchQuery(input: UnknownRecord): RunSearchQuery {
   validateSchema("query_searchRuns", RUN_SEARCH_QUERY, input, "query");
@@ -56,12 +87,12 @@ export function decodeRunSearchQuery(input: UnknownRecord): RunSearchQuery {
     statuses: status === null ? null : runStatuses(status),
     workflow: asNullableString(input["workflow"], "workflow"),
     workflowVersion: asNullableString(input["workflow_version"], "workflow_version"),
-    startedAfter: asNullableString(input["started_after"], "started_after"),
-    startedBefore: asNullableString(input["started_before"], "started_before"),
+    startedAfter: timeOf(input, "started_after"),
+    startedBefore: timeOf(input, "started_before"),
     latestOnly: input["latest_only"] === undefined ? false : asBoolean(input["latest_only"], "latest_only"),
-    statusChangedAfter: asNullableString(input["status_changed_after"], "status_changed_after"),
+    statusChangedAfter: timeOf(input, "status_changed_after"),
     limit: limitOf(input),
-    cursor: asNullableString(input["cursor"], "cursor"),
+    after: runPositionOf(input),
   };
 }
 
@@ -69,7 +100,7 @@ export function decodeRunSearchQuery(input: UnknownRecord): RunSearchQuery {
 export function decodeQuestionListQuery(input: UnknownRecord): QuestionListQuery {
   validateSchema("query_listQuestions", QUESTION_LIST_QUERY, input, "query");
   const runId = asNullableString(input["run_id"], "run_id");
-  return { runId: runId === null ? null : runId.toLowerCase(), limit: limitOf(input), cursor: asNullableString(input["cursor"], "cursor") };
+  return { runId: runId === null ? null : runId.toLowerCase(), limit: limitOf(input), afterNumber: questionPositionOf(input) };
 }
 
 function booleanParam(text: string, name: string): boolean {

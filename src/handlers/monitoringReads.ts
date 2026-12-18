@@ -2,9 +2,10 @@
 // searchRuns and listWorkers expire the caller's own lapsed leases and holds first (bounded by the expiry batch);
 // listQuestions authorizes its task before it expires anything (A19). Another user's work is never expired by these
 // reads.
-import { invalidRequest, notFound } from "../domain/errors.ts";
-import type { QuestionListQuery, RunSearchQuery } from "../domain/monitoring.ts";
+import { notFound } from "../domain/errors.ts";
+import { encodeQuestionCursor, encodeRunCursor, type QuestionListQuery, type RunSearchQuery } from "../domain/monitoring.ts";
 import type { Priority, TaskStatus } from "../domain/vocabulary.ts";
+import { isoFromEpochMicros } from "../lib/timestamp.ts";
 import { inReadSnapshot } from "../repositories/db.ts";
 import { questionHistory, type QuestionHistoryRow } from "../repositories/questions.ts";
 import { readAsOf, readRunRevision, type Watermark } from "../repositories/revision.ts";
@@ -15,8 +16,6 @@ import type { HandlerDeps, UserCaller } from "./context.ts";
 import { expireLapsed } from "./engine/expiry.ts";
 import { authorizeTask } from "./readAccess.ts";
 import { runBody, type RunBody } from "./views.ts";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface RunningAttemptBody {
   attempt_id: string;
@@ -46,27 +45,16 @@ export interface RunSearchBody {
   as_of: string;
 }
 
-/** Opaque keyset cursor: base64url of `<started_at in microseconds>:<run_id>`. */
-function decodeRunCursor(cursor: string): { startedUs: string; runId: string } {
-  const text = Buffer.from(cursor, "base64url").toString("utf8");
-  const match = /^([0-9]{1,17}):(.{36})$/.exec(text);
-  const runId = match?.[2] ?? "";
-  if (match === null || !UUID.test(runId)) throw invalidRequest("cursor is not valid");
-  return { startedUs: match[1] ?? "", runId };
-}
-
-function encodeRunCursor(row: RunListRow): string {
-  return Buffer.from(`${row.startedUs}:${row.run.run_id}`, "utf8").toString("base64url");
-}
-
 function runListItem(row: RunListRow): RunListItemBody {
   const attempt = row.runningAttempt;
   return {
     ...runBody(row.run, row.workerName),
+    // The precision the started_after, started_before and status_changed_after filters compare (protocol §14).
+    started_at: isoFromEpochMicros(row.startedUs),
     task_title: row.taskTitle,
     task_status: row.taskStatus,
     priority: row.priority,
-    status_since: row.statusSince.toISOString(),
+    status_since: isoFromEpochMicros(row.statusSinceUs),
     current_stage_id: row.currentStageId,
     open_question_count: row.openQuestionCount,
     ready_step_count: row.readyStepCount,
@@ -87,7 +75,6 @@ function runListItem(row: RunListRow): RunListItemBody {
 
 /** GET /runs: the caller's runs across tasks, newest first by (started_at, run_id). */
 export async function searchRuns(deps: HandlerDeps, user: UserCaller, query: RunSearchQuery): Promise<RunSearchBody> {
-  const after = query.cursor === null ? null : decodeRunCursor(query.cursor);
   await expireLapsed(deps, { userId: user.userId });
   const asOf = await readAsOf(deps.sql);
   const rows = await searchRunRows(deps.sql, {
@@ -99,14 +86,14 @@ export async function searchRuns(deps: HandlerDeps, user: UserCaller, query: Run
     startedBefore: query.startedBefore,
     latestOnly: query.latestOnly,
     statusChangedAfter: query.statusChangedAfter,
-    after,
+    after: query.after,
     limit: query.limit + 1,
   });
   const page = rows.slice(0, query.limit);
   const last = page.at(-1);
   return {
     runs: page.map(runListItem),
-    next_cursor: rows.length > query.limit && last !== undefined ? encodeRunCursor(last) : null,
+    next_cursor: rows.length > query.limit && last !== undefined ? encodeRunCursor({ startedUs: last.startedUs, runId: last.run.run_id }) : null,
     as_of: asOf.toISOString(),
   };
 }
@@ -130,13 +117,6 @@ export interface QuestionListBody {
   watermark: Watermark | null;
 }
 
-/** Opaque keyset cursor: base64url of the last question number of the page. */
-function decodeQuestionCursor(cursor: string): number {
-  const text = Buffer.from(cursor, "base64url").toString("utf8");
-  if (!/^[1-9][0-9]{0,8}$/.test(text)) throw invalidRequest("cursor is not valid");
-  return Number(text);
-}
-
 function questionRecordBody(row: QuestionHistoryRow): QuestionRecordBody {
   return {
     number: row.question.number,
@@ -153,7 +133,6 @@ function questionRecordBody(row: QuestionHistoryRow): QuestionRecordBody {
 
 /** GET /tasks/{task_id}/questions: the task's questions, open and closed, by number; optionally of one of its runs. */
 export async function listQuestions(deps: HandlerDeps, user: UserCaller, taskId: string, query: QuestionListQuery): Promise<QuestionListBody> {
-  const afterNumber = query.cursor === null ? 0 : decodeQuestionCursor(query.cursor);
   const runId = query.runId;
   if (runId !== null) {
     const run = await findRunOfUser(deps.sql, runId, user.userId);
@@ -161,12 +140,12 @@ export async function listQuestions(deps: HandlerDeps, user: UserCaller, taskId:
   }
   await authorizeTask(deps, user, taskId);
   return inReadSnapshot(deps.sql, async (tx) => {
-    const rows = await questionHistory(tx, { taskId, runId, afterNumber, limit: query.limit + 1 });
+    const rows = await questionHistory(tx, { taskId, runId, afterNumber: query.afterNumber, limit: query.limit + 1 });
     const page = rows.slice(0, query.limit);
     const last = page.at(-1);
     return {
       questions: page.map(questionRecordBody),
-      next_cursor: rows.length > query.limit && last !== undefined ? Buffer.from(String(last.question.number), "utf8").toString("base64url") : null,
+      next_cursor: rows.length > query.limit && last !== undefined ? encodeQuestionCursor(last.question.number) : null,
       watermark: runId === null ? null : (await readRunRevision(tx, runId)).watermark,
     };
   });

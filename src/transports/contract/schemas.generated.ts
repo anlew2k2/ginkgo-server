@@ -1506,7 +1506,7 @@ export const CONTRACT_SCHEMA = {
             "status_since": {
               "type": "string",
               "format": "date-time",
-              "description": "Run status since (protocol §14), the time of the run's latest status transition, else started_at."
+              "description": "Run status since (protocol §14), the time of the run's latest status transition, else started_at; with\nmicroseconds, as is started_at in a RunListItem.\n"
             },
             "current_stage_id": {
               "type": [

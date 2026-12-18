@@ -452,12 +452,12 @@ paths:
         - name: started_after
           in: query
           required: false
-          description: Runs started strictly later.
+          description: Runs started strictly later. Times follow the rule of status_changed_after.
           schema: { type: string, format: date-time }
         - name: started_before
           in: query
           required: false
-          description: Runs started strictly earlier.
+          description: Runs started strictly earlier. Times follow the rule of status_changed_after.
           schema: { type: string, format: date-time }
         - name: latest_only
           in: query
@@ -469,7 +469,11 @@ paths:
         - name: status_changed_after
           in: query
           required: false
-          description: Runs whose status_since is strictly later.
+          description: |
+            Runs whose status_since is strictly later. Compared at microsecond precision: an RFC 3339 time with at most
+            six fractional digits, no leap second, an offset within ±23:59 and a UTC year from 1 to 9999; any other
+            value answers 400. Items return started_at and status_since with microseconds, so a returned value used as
+            a bound excludes its own run.
           schema: { type: string, format: date-time }
         - name: limit
           in: query
@@ -478,7 +482,7 @@ paths:
         - name: cursor
           in: query
           required: false
-          description: The previous page's next_cursor (opaque); a malformed cursor answers 400.
+          description: The previous page's next_cursor (opaque, unpadded base64url); any other text answers 400.
           schema: { type: string, maxLength: 200 }
       responses:
         "200":
@@ -598,7 +602,7 @@ paths:
         - name: cursor
           in: query
           required: false
-          description: The previous page's next_cursor (opaque); a malformed cursor answers 400.
+          description: The previous page's next_cursor (opaque, unpadded base64url); any other text answers 400.
           schema: { type: string, maxLength: 200 }
       responses:
         "200":
@@ -1537,7 +1541,9 @@ components:
             status_since:
               type: string
               format: date-time
-              description: Run status since (protocol §14), the time of the run's latest status transition, else started_at.
+              description: |
+                Run status since (protocol §14), the time of the run's latest status transition, else started_at; with
+                microseconds, as is started_at in a RunListItem.
             current_stage_id:
               type: [string, "null"]
               description: Current stage (protocol §14), the RUNNING stage of the run; null when none is open.

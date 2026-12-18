@@ -1,6 +1,7 @@
 // Run list items of searchRuns (API 3.4, protocol §14): one statement per page, every derived field computed in SQL,
-// keyset-paged by (started_at, run_id) descending. Reads lock nothing. A READY step's latest transition is the one
-// that made it READY, so ready_since is the earliest of those.
+// keyset-paged by (started_at, run_id) descending. Reads lock nothing. started_at and status_since also come as
+// microseconds since the epoch, the precision the time filters compare. ready_since is the earliest, across the
+// run's READY steps, of each step's latest READY transition by id (ids, not clock times, order transitions).
 import type { RunRecord } from "../domain/entities.ts";
 import { ACTIVE_RUN_STATUSES, PRIORITIES, TASK_STATUSES, type Priority, type RunStatus, type TaskStatus } from "../domain/vocabulary.ts";
 import { asDate, asInteger, asNullableDate, asNullableString, asOneOf, asString } from "../lib/decode.ts";
@@ -22,7 +23,6 @@ export interface RunListRow {
   taskTitle: string;
   taskStatus: TaskStatus;
   priority: Priority;
-  statusSince: Date;
   currentStageId: string | null;
   openQuestionCount: number;
   readyStepCount: number;
@@ -30,8 +30,10 @@ export interface RunListRow {
   /** The hold's end while the run is active and held; otherwise null. */
   holdExpiresAt: Date | null;
   runningAttempt: RunningAttemptRow | null;
-  /** Keyset position: microseconds since the epoch of `started_at`. */
+  /** Keyset position and exact start: microseconds since the epoch of `started_at`. */
   startedUs: string;
+  /** Run status since (latest run transition, else started_at), in microseconds since the epoch. */
+  statusSinceUs: string;
 }
 
 export interface RunSearchFilter {
@@ -58,20 +60,21 @@ export async function searchRunRows(db: Db, filter: RunSearchFilter): Promise<Ru
       left(substring(t.content from E'^[^\\r\\n]*'), 200) as task_title,
       t.priority as task_priority,
       case when lr.status = 'RUNNING' then 'IN_PROGRESS' else lr.status end as task_status,
-      coalesce(rt.at, r.started_at) as status_since,
       (select st.stage_id from stages st where st.run_id = r.run_id and st.status = 'RUNNING'
         order by st.stage_index desc limit 1) as current_stage_id,
       (select count(*) from questions q where q.run_id = r.run_id and q.closed_at is null)::int as open_question_count,
       (select count(*) from steps s where s.run_id = r.run_id and s.status = 'READY')::int as ready_step_count,
-      (select min((select max(tr.at) from transitions tr
-          where tr.run_id = s.run_id and tr.entity_kind = 'step' and tr.entity_id = s.step_id))
+      (select min((select tr.at from transitions tr
+          where tr.run_id = s.run_id and tr.entity_kind = 'step' and tr.entity_id = s.step_id and tr.to_status = 'READY'
+          order by tr.transition_id desc limit 1))
         from steps s where s.run_id = r.run_id and s.status = 'READY') as ready_since,
       case when r.worker_id is not null and r.status = any(${[...ACTIVE_RUN_STATUSES]}::text[]) then r.hold_expires_at end as held_until,
       w.name as worker_name,
       w.last_seen_at as worker_last_seen_at,
       ra.attempt_id as running_attempt_id, ra.step_id as running_step_id,
       ra.started_at as running_started_at, ra.lease_expires_at as running_lease_expires_at,
-      ((extract(epoch from r.started_at) * 1000000)::bigint)::text as started_us
+      ((extract(epoch from r.started_at) * 1000000)::bigint)::text as started_us,
+      ((extract(epoch from coalesce(rt.at, r.started_at)) * 1000000)::bigint)::text as status_since_us
     from runs r
     join tasks t on t.task_id = r.task_id
     join lateral (
@@ -116,7 +119,6 @@ function decodeRunListRow(row: DbRow): RunListRow {
     taskTitle: asString(row["task_title"], "run.task_title"),
     taskStatus: asOneOf(row["task_status"], TASK_STATUSES, "run.task_status"),
     priority: asOneOf(row["task_priority"], PRIORITIES, "run.priority"),
-    statusSince: asDate(row["status_since"], "run.status_since"),
     currentStageId: asNullableString(row["current_stage_id"], "run.current_stage_id"),
     openQuestionCount: asInteger(row["open_question_count"], "run.open_question_count"),
     readyStepCount: asInteger(row["ready_step_count"], "run.ready_step_count"),
@@ -124,5 +126,6 @@ function decodeRunListRow(row: DbRow): RunListRow {
     holdExpiresAt: asNullableDate(row["held_until"], "run.hold_expires_at"),
     runningAttempt: decodeRunningAttempt(row),
     startedUs: asString(row["started_us"], "run.started_us"),
+    statusSinceUs: asString(row["status_since_us"], "run.status_since_us"),
   };
 }

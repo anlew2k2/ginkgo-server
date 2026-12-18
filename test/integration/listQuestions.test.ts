@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actors, claimStep, complete, startTask, type Actors } from "../helpers/flow.ts";
 import { createHarness, type CallResult, type Harness } from "../helpers/harness.ts";
-import { attemptStatus, cursorOf, iso, must } from "../helpers/monitoring.ts";
+import { attemptStatus, cursorOf, iso, must, observe, valueOf, waitForLockWaiter, type Settled } from "../helpers/monitoring.ts";
 
 const MISSING = "00000000-0000-4000-8000-000000000000";
 
@@ -190,18 +190,6 @@ describe("listQuestions revisions (AC5)", () => {
     expect(after.questions[0]).toMatchObject({ number: 1, answer: "5432" });
   });
 
-  /** Waits until a backend of the test database waits on a lock while reading `table`; bounded, so it never hangs. */
-  async function waitForLockWaiter(table: string, timeoutMs: number): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const rows = await h.db.sql`select count(*)::int as waiting from pg_stat_activity
-        where datname = current_database() and wait_event_type = 'Lock' and query like ${`%from ${table}%`}`;
-      if (rows[0]?.["waiting"] === 1) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error(`no request waited on ${table} within ${timeoutMs} ms`);
-  }
-
   it("reads the page and the watermark in one snapshot, even when a writer commits between the two reads", async () => {
     const a = await actors(h, "snapshot");
     const { taskId, runId } = await startTask(h, a.user.token, "quick");
@@ -210,18 +198,25 @@ describe("listQuestions revisions (AC5)", () => {
     const before = must(await h.call("GET", path, { token: a.user.token }), 200, "before").body;
 
     // Barrier: the writer holds the events table, so the read's watermark statement waits after its page query;
-    // the writer then changes the page and the watermark and commits before that statement continues.
-    let during: Promise<CallResult> | undefined;
-    await h.db.sql.begin(async (tx) => {
-      await tx`lock table events in access exclusive mode`;
-      during = h.call("GET", path, { token: a.user.token });
-      await waitForLockWaiter("events", 5000);
-      await tx`update questions set answer = 'eu-west', answered_at = clock_timestamp(), closed_at = clock_timestamp()
-        where task_id = ${taskId} and number = 1`;
-      await tx`insert into transitions (run_id, entity_kind, entity_id, from_status, to_status)
-        values (${runId}, 'run', ${runId}, 'WAITING_FOR_HITL', 'RUNNING')`;
-    });
-    const old = must(await (during ?? Promise.reject(new Error("the read never started"))), 200, "during").body;
+    // the writer then changes the page and the watermark and commits before that statement continues. The read's
+    // settlement is observed as soon as it starts and joined after the lock is released, whether the writer or the
+    // barrier succeeded or failed; a failure keeps its original error.
+    let read: Promise<Settled<CallResult>> | undefined;
+    try {
+      await h.db.sql.begin(async (tx) => {
+        await tx`lock table events in access exclusive mode`;
+        read = observe(h.call("GET", path, { token: a.user.token }));
+        await waitForLockWaiter(h, "%from events%", 5000);
+        await tx`update questions set answer = 'eu-west', answered_at = clock_timestamp(), closed_at = clock_timestamp()
+          where task_id = ${taskId} and number = 1`;
+        await tx`insert into transitions (run_id, entity_kind, entity_id, from_status, to_status)
+          values (${runId}, 'run', ${runId}, 'WAITING_FOR_HITL', 'RUNNING')`;
+      });
+    } finally {
+      if (read !== undefined) await read;
+    }
+    if (read === undefined) throw new Error("the read never started");
+    const old = must(valueOf(await read), 200, "during").body;
     expect(old.questions[0]).toMatchObject({ number: 1, answer: null });
     expect(old.watermark).toEqual(before.watermark);
 

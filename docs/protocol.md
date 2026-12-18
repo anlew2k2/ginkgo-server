@@ -1,6 +1,6 @@
 # Ginkgo server protocol semantics
 
-Companion to `openapi.yaml` (API 3.3). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
+Companion to `openapi.yaml` (API 3.4). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
 
 The server does no Git operation and has no notion of repository, branch or commit (NG2). Branches, commits, pushes and pull requests, when a task needs them, are the agent's work as the workflow instructs; the evidence is in `result.md`.
 
@@ -96,7 +96,7 @@ When a dependency task's newest run becomes `DONE`, `FAILED` or `CANCELLED`, the
 ## 5. Leases and lazy expiry (S7, W8)
 
 - Lease: `lease_expires_at = now + 5 min` at claim and at each heartbeat. Use database time (`clock_timestamp()`).
-- An attempt whose lease has passed is expired the first time anything touches it: `claim` (for all attempts, bounded batch), `heartbeat`/`complete`/`release`/`inputs` for that attempt, and reads of its run or task. Expiry is: attempt `LEASE_LOST`, then the failure rules of section 8 as if the attempt failed with a counted cause. The run stays held by the same worker until its hold ends (section 7).
+- An attempt whose lease has passed is expired the first time anything touches it: `claim` (for all attempts, bounded batch), `heartbeat`/`complete`/`release`/`inputs` for that attempt, and reads of its run or task (after authorization, section 14). Expiry is: attempt `LEASE_LOST`, then the failure rules of section 8 as if the attempt failed with a counted cause. The run stays held by the same worker until its hold ends (section 7).
 - Every worker write on an attempt whose status is not `RUNNING` or whose lease has passed returns `409 LEASE_LOST`, except `complete` and `release` replays (sections 7 and 8).
 
 ## 6. Graph rules
@@ -233,3 +233,38 @@ After commit, when the task owner has `notify_webhook_url`: `POST` JSON `{event,
 ## 13. Locking (S5)
 
 Only transaction-scoped locks. Every mutation of a run locks the run row first (`FOR UPDATE`), then steps, then attempts. `claim` first updates the worker's row (`last_seen_at`), which serializes the claims of one worker so it never takes two runs; then it locks the held run, or a candidate, with `FOR UPDATE SKIP LOCKED` on the run row, so two workers never hold the same run's lock at once and a claim never waits behind a run another transaction holds (it answers `204` instead). No transaction waits on network I/O except the database.
+
+## 14. User-scoped reads (API 3.4)
+
+API 3.4 adds reads for ginkgo-web and amends existing replies. It is additive: no 3.3 path, field, parameter or status is removed or retyped, so a 3.3 client that ignores unknown fields keeps working. `GET /meta` reports `"3.4"`.
+
+**Terms.**
+
+- **Watermark**: a run's latest transition id and latest event id, `{transition_id, event_id}`, as decimal strings; `"0"` when the run has none yet. _Avoid_: cursor, revision id.
+- **Revision**: one run at one watermark. Replies with the same watermark show the same revision of that run. _Avoid_: snapshot, except for `as_of`.
+- **`as_of`**: database time (`clock_timestamp()`) of the read, RFC 3339 UTC. _Avoid_: last-updated as a stored column.
+- **`origin_step_id`**: the step whose completion created a PLAN or REPLAN step. _Avoid_: parent step.
+- **`result_kind`**: what a stage's stored result is: `synthesis`, `blocked_report` or `none`. _Avoid_: result type.
+- **Authorize-then-expire (A19)**: a read resolves ownership before it expires anything. _Avoid_: expire-first.
+- **501 stub**: a routed operation whose handler is not built yet; it authenticates, validates its path and resolves ownership, then answers `501 NOT_IMPLEMENTED`. _Avoid_: unimplemented route.
+
+**Authorize-then-expire (A19).** Every user operation on one task, run or attempt resolves ownership through `tasks.user_id` first; only then does it expire lapsed leases and holds of that task or run (section 5, bounded by the expiry batch), and it checks ownership again before it reads. A foreign or missing id answers `404` and expires nothing. An attempt belongs to the user who owns its run's task, never to a worker. `listTasks` has no foreign id and keeps expiring the caller's lapsed work.
+
+**Routing.** Path parameters are validated by kind. Task, run and attempt ids are UUIDs: a malformed id answers `404` (it names nothing), except under `/attempts/`, where it answers `400` as for worker operations. `stage_id` and `step_id` outside their contract patterns answer `404`. `GET /workflows/{slug}/versions/{version}` validates `Slug` and `WorkflowVersion` (`v<major>.<minor>.<patch>`) instead of a UUID; a malformed value answers `400`.
+
+**Revision of `getRun`.** `getRun` authorizes and expires first, then reads the run, its graph, its open questions and its watermark in one read-only `REPEATABLE READ` transaction without row locks, so the watermark matches the data returned. `as_of` is taken in the same transaction.
+
+**Derived fields.** Never stored.
+
+- `Stage.result_kind`: `synthesis` for `PASS` or `NO_OP`; `blocked_report` for `FAILED` with a stored report (NG11); otherwise `none`. `opened_at`/`closed_at` are the stage row's times.
+- `Step.origin_step_id`: null for `DECLARED`; for `PLAN` the same-stage `plan` step; for `REPLAN` (nodes and the new synthesis) the same-stage `DONE` synthesis with the latest `updated_at` not after this step's `created_at` (the synthesis turns `DONE`, then the replan inserts its steps in the same transaction).
+- `Step.result_attempt_id`: the newest `DONE` or `NO_OP` attempt of the step by `finished_at`, then `started_at` (the attempt whose `result_md` section 10 serves), or null.
+- `Attempt.number`: position of the attempt in its step by `started_at`, then `attempt_id`, from 1. `released_by` and `release_reason` are what a release recorded (section 7).
+- `Task.status_since`: `created_at` without a run; otherwise the time of the newest run's latest status transition. `Task.latest_run_workflow_version`: the newest run's pinned version, or null.
+- `Question.body_bytes`: UTF-8 byte length of the stored body. `body_omitted` is true only when the caller asked for no bodies; `body` is then `""`.
+
+**`listTasks` filters.** `task_ids`: one comma-separated list of 1 to 32 UUIDs; empty, more than 32 or malformed answers `400`; unknown or foreign ids are omitted. `depends_on=<task_id>`: the caller's tasks that list it. `updated_after`: tasks whose `updated_at` (written only by `updateTask`) is later. `include_question_bodies=false`: open questions without bodies, as above. Filters combine with `status`, `limit` and `cursor`. The reply's `as_of` is the database time taken before the tasks are read. An `updateTask` not yet committed at that moment can carry an `updated_at` earlier than `as_of` and still be invisible to this read, so an incremental poller passes `updated_after` = its previous `as_of` minus an overlap (ginkgo-web uses 60 s) and merges the replies by `task_id`.
+
+**Idempotent replay across versions (K9).** A `createTask` body stored by API 3.3 is replayed with `status_since` = its `created_at`, `latest_run_workflow_version` = null, and question `body_omitted`/`body_bytes` filled from the stored body. The task is not re-read.
+
+**501 stubs.** `searchRuns`, `getRunTimeline`, `getStageResult`, `getStep`, `getAttempt`, `listQuestions`, `listWorkers` and `getWorkflowVersion` are routed and listed with their final `200` shape. Until the API 3.4 monitoring-reads and drill-down-reads tasks build their handlers, they authenticate, validate their path, resolve ownership of their task, run or attempt (A19, so a foreign id answers `404`), and then answer `501 NOT_IMPLEMENTED`. They do not validate query parameters or look up stages, steps or cached workflow versions yet. Their MCP tools answer the same error.

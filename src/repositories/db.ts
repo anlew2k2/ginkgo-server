@@ -30,6 +30,15 @@ export async function inTransaction<T>(sql: Sql, cause: string, fn: (tx: Tx) => 
   return result.value;
 }
 
+/**
+ * Runs `fn` in one read-only REPEATABLE READ transaction: every query sees the same snapshot, and nothing is locked
+ * (plain reads must not lock run rows, protocol §13).
+ */
+export async function inReadSnapshot<T>(sql: Sql, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  const result = await sql.begin("isolation level repeatable read read only", async (tx) => ({ value: await fn(tx) }));
+  return result.value;
+}
+
 /** Database time, used for every lease comparison (protocol §5). */
 export async function databaseNow(db: Db): Promise<Date> {
   const rows = await db<DbRow[]>`select clock_timestamp() as now`;

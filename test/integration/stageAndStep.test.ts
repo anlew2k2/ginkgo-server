@@ -61,6 +61,16 @@ describe("getStageResult and getStep", () => {
       expect(detail.stages[0]).toMatchObject({ opened_at: passed.body.opened_at, closed_at: passed.body.closed_at, result_kind: "synthesis" });
     });
 
+    it("answers synthesis with the stored synthesis text of a NO_OP stage", async () => {
+      const { runId } = await startTask(h, a.user.token, "quick");
+      const work = await claimStep(h, a.worker.token, "only.synthesis");
+      await done(h, a.worker.token, work.attempt_id, { stage_result: "NO_OP", result_md: "Nothing to do: already shipped." });
+      const reply = await get(`/runs/${runId}/stages/only/result`);
+      expect(reply.status).toBe(200);
+      expect(reply.body).toMatchObject({ stage_id: "only", status: "NO_OP", result_kind: "synthesis", result_md: "Nothing to do: already shipped." });
+      expect(Date.parse(reply.body.closed_at)).toBeGreaterThanOrEqual(Date.parse(reply.body.opened_at));
+    });
+
     it("answers blocked_report with the report of a BLOCKED stage", async () => {
       const { runId } = await startTask(h, a.user.token, "quick");
       const work = await claimStep(h, a.worker.token, "only.synthesis");

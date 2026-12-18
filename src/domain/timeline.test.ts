@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextTimelineCursor, parseTimelineCursor, projectRunEvent, timelineComplete, type StoredRunEvent } from "./timeline.ts";
+import { formatTimelineCursor, nextTimelineCursor, parseTimelineCursor, projectRunEvent, timelineComplete, type StoredRunEvent } from "./timeline.ts";
 
 const createdAt = new Date("2026-12-18T10:00:00.000Z");
 const ATTEMPT = "6f1c1e8e-2b1c-4c55-9a43-0c3b2f6c1a10";
@@ -36,6 +36,40 @@ describe("parseTimelineCursor", () => {
     for (const text of ["", "t0", "e0.t0", "t01.e0", "t0.e-1", "t0.e0 ", "T0.E0", "t0.e0.x", "t1e2", "t00000000000000000000.e0", "t1.5.e0"]) {
       expect(() => parseTimelineCursor(text)).toThrow("is not a cursor");
     }
+  });
+});
+
+describe("timeline cursor round trip", () => {
+  // Representative decimal ids: small, around 32- and 53-bit limits, the bigint maximum and the largest 19-digit value.
+  const IDS = [
+    "0",
+    "1",
+    "9",
+    "10",
+    "99",
+    "100",
+    "2147483647",
+    "2147483648",
+    "9007199254740991",
+    "9007199254740993",
+    "9223372036854775806",
+    "9223372036854775807",
+    "9223372036854775808",
+    "9999999999999999999",
+  ];
+
+  it("formats and parses every pair of representative ids back to the same text and the same ids", () => {
+    let pairs = 0;
+    for (const transitionId of IDS) {
+      for (const eventId of IDS) {
+        const text = `t${transitionId}.e${eventId}`;
+        expect(parseTimelineCursor(text)).toEqual({ transitionId, eventId });
+        expect(formatTimelineCursor(parseTimelineCursor(text))).toBe(text);
+        expect(parseTimelineCursor(formatTimelineCursor({ transitionId, eventId }))).toEqual({ transitionId, eventId });
+        pairs += 1;
+      }
+    }
+    expect(pairs).toBe(IDS.length * IDS.length);
   });
 });
 

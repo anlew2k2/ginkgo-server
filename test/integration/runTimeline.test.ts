@@ -129,6 +129,34 @@ describe("getRunTimeline", () => {
     expect(runDone).toEqual([expect.objectContaining({ kind: "RUN_DONE", summary: expect.any(String), finished_early_at_stage: null })]);
   });
 
+  it("caps each array at limit and stays incomplete while events remain after the transitions caught up", async () => {
+    const { runId } = await startTask(h, a.user.token, "quick");
+    // More events than transitions: nine releases seeded in this file's own database.
+    await h.db.sql`insert into events (run_id, kind, payload)
+      select ${runId}, 'RUN_RELEASED', jsonb_build_object('by', 'user', 'reason', 'r' || n) from generate_series(1, 9) as n`;
+    const stored = await storedIds(runId);
+    expect(stored.events).toHaveLength(9);
+    expect(stored.transitions.length).toBeLessThan(9);
+
+    const seen = { transitions: [] as string[], events: [] as string[] };
+    let cursor = "t0.e0";
+    let incompleteWithoutTransitions = 0;
+    for (let pages = 1; ; pages += 1) {
+      const reply = await page(runId, `?after=${cursor}&limit=2`);
+      expect(reply.body.transitions.length).toBeLessThanOrEqual(2);
+      expect(reply.body.events).toHaveLength(Math.min(2, stored.events.length - seen.events.length));
+      if (reply.body.transitions.length === 0 && reply.body.complete === false) incompleteWithoutTransitions += 1;
+      seen.transitions.push(...reply.body.transitions.map((row: { transition_id: string }) => row.transition_id));
+      seen.events.push(...reply.body.events.map((row: { event_id: string }) => row.event_id));
+      cursor = reply.body.next_cursor;
+      if (reply.body.complete === true) break;
+      expect(pages).toBeLessThan(20);
+    }
+    expect(seen).toEqual(stored);
+    expect(incompleteWithoutTransitions).toBeGreaterThan(0);
+    expect(cursor).toBe(`t${stored.transitions.at(-1)}.e${stored.events.at(-1)}`);
+  });
+
   it("picks up a write made between two pages; nothing is lost or repeated", async () => {
     const { runId } = await startTask(h, a.user.token);
     const first = await page(runId, "?limit=2");

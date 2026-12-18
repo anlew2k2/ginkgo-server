@@ -11,6 +11,7 @@ import { cancelOpenSteps, listStages, listSteps } from "../repositories/graph.ts
 import { workerNames } from "../repositories/identity.ts";
 import { closeOpenQuestions, openQuestionsOfRun } from "../repositories/questions.ts";
 import { findActiveRunOfTask, findRunOfUser, insertRun, listRunsOfTask, lockRun, setRunStatus } from "../repositories/runs.ts";
+import { readRunDerivations } from "../repositories/graphDerivations.ts";
 import { readRunRevision } from "../repositories/revision.ts";
 import { ensureSettings } from "../repositories/settings.ts";
 import { lockTask } from "../repositories/tasks.ts";
@@ -132,8 +133,9 @@ export async function getRun(deps: HandlerDeps, user: UserCaller, runId: string)
     const steps = await listSteps(tx, runId);
     const attempts = await listAttemptsOfRun(tx, runId);
     const openQuestions = await openQuestionsOfRun(tx, runId);
+    const derived = await readRunDerivations(tx, runId);
     const workerName = run.worker_id === null ? null : (names.get(run.worker_id) ?? null);
-    return runDetailBody(run, workerName, { stages, steps, attempts, openQuestions, revision });
+    return runDetailBody(run, workerName, { stages, steps, attempts, openQuestions, revision, derived });
   });
 }
 

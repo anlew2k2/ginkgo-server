@@ -20,7 +20,7 @@ const READS: Record<string, Read> = {
   getRun: { method: "GET", path: (run) => `/runs/${run.runId}` },
   getRunResult: { method: "GET", path: (run) => `/runs/${run.runId}/result` },
   releaseRun: { method: "POST", path: (run) => `/runs/${run.runId}/release` },
-  // 501 stubs (API 3.4) authorize the same way before they answer.
+  // API 3.4 reads authorize the same way: the drill-down reads, and the 501 stubs before they answer.
   getRunTimeline: { method: "GET", path: (run) => `/runs/${run.runId}/timeline` },
   getStageResult: { method: "GET", path: (run) => `/runs/${run.runId}/stages/only/result` },
   getStep: { method: "GET", path: (run) => `/runs/${run.runId}/steps/only.synthesis` },

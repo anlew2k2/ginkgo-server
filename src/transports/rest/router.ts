@@ -12,7 +12,9 @@ import { releaseAttempt } from "../../handlers/engine/release.ts";
 import { runStatuses } from "../../handlers/engine/runStatuses.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { getAttempt, getStageResult, getStep, getWorkflowVersion } from "../../handlers/runDrilldown.ts";
+import { getRunTimeline } from "../../handlers/runTimeline.ts";
 import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import {
   decodeAnswers,
@@ -26,19 +28,14 @@ import {
   decodeWorkerRelease,
 } from "../contract/requests.ts";
 import { decodeTaskListQuery, taskListParams } from "../contract/queries.ts";
-import { matchesContract, validateContract } from "../contract/validate.ts";
+import { decodeTimelineQuery, timelineParams } from "../contract/timelineQuery.ts";
+import { checkPathParam, type ParamKind } from "../contract/pathParams.ts";
+import { validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
 import { markdown, noContent, readJsonBody, readOptionalJsonBody } from "./http.ts";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** `components.parameters.StageId` of the contract. */
-const STAGE_ID = /^[a-z][a-z0-9-]{0,31}$/;
-
-/**
- * How a path capture is validated (protocol §14). `uuid`: a task, run or attempt id; malformed answers 404 (it names
- * nothing), 400 under /attempts/. `stage` and `step`: malformed answers 404. `slug` and `version`: malformed answers 400.
- */
-type ParamKind = "uuid" | "stage" | "step" | "slug" | "version";
+/** How a path capture is validated (contract/pathParams.ts): a `uuid` under /attempts/ is checked as an attempt id. */
+type RouteParamKind = Exclude<ParamKind, "attempt">;
 
 interface Ctx {
   deps: HandlerDeps;
@@ -57,7 +54,7 @@ interface Route {
   method: string;
   pattern: RegExp;
   /** Kind of each capture; every capture is a `uuid` when absent. */
-  params?: readonly ParamKind[];
+  params?: readonly RouteParamKind[];
   run: (ctx: Ctx) => Promise<Response>;
 }
 
@@ -128,7 +125,11 @@ const ROUTES: Route[] = [
   },
   // API 3.4 reads (protocol §14): 501 NOT_IMPLEMENTED after authentication, path validation and ownership.
   { method: "GET", pattern: /^\/runs$/, run: user(async ({ deps }, caller) => json(200, await searchRuns(deps, caller))) },
-  { method: "GET", pattern: /^\/runs\/([^/]+)\/timeline$/, run: user(async ({ deps, id }, caller) => json(200, await getRunTimeline(deps, caller, id))) },
+  {
+    method: "GET",
+    pattern: /^\/runs\/([^/]+)\/timeline$/,
+    run: user(async ({ deps, url, id }, caller) => json(200, await getRunTimeline(deps, caller, id, decodeTimelineQuery(timelineParams(url.searchParams))))),
+  },
   {
     method: "GET",
     pattern: /^\/runs\/([^/]+)\/stages\/([^/]+)\/result$/,
@@ -191,28 +192,9 @@ const ROUTES: Route[] = [
   },
 ];
 
-/** Validates one path capture by kind (see ParamKind); returns it normalized. */
-function checkParam(kind: ParamKind, value: string, path: string): string {
-  switch (kind) {
-    case "uuid":
-      if (UUID.test(value)) return value.toLowerCase();
-      // Attempt paths answer 400 for a malformed id, as worker operations do; elsewhere such an id names nothing.
-      if (path.startsWith("/attempts/")) throw invalidRequest("the attempt id must be a UUID");
-      throw notFound("resource");
-    case "stage":
-      if (STAGE_ID.test(value)) return value;
-      throw notFound("stage");
-    case "step":
-      if (matchesContract("StepKey", value)) return value;
-      throw notFound("step");
-    case "slug":
-      validateContract("Slug", value, "slug");
-      return value;
-    case "version":
-      validateContract("WorkflowVersion", value, "version");
-      return value;
-  }
-  throw new Error(`unknown path parameter kind ${String(kind)}`);
+/** Validates one path capture by kind; an id under /attempts/ is an attempt id (malformed answers 400). */
+function checkParam(kind: RouteParamKind, value: string, path: string): string {
+  return checkPathParam(kind === "uuid" && path.startsWith("/attempts/") ? "attempt" : kind, value);
 }
 
 /** Dispatches a request whose path is relative to /api/v1. `beforeDb` runs before every route except /meta. */

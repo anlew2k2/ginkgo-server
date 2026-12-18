@@ -32,7 +32,7 @@ Any agent tool (Antigravity, Cursor, Codex, Claude Code, …) may act as the **M
 | `get_settings` | `GET /settings` | none |
 | `update_settings` | `PUT /settings` | the `SettingsUpdate` fields |
 
-The eight API 3.4 read tools from `search_runs` to `get_workflow_version` return the same `NOT_IMPLEMENTED` error as their REST operations (`501`, protocol §14) until the API 3.4 monitoring-reads and drill-down-reads tasks build their handlers; a foreign or missing id still answers `NOT_FOUND`. `get_run` returns the 3.4 `as_of` and `watermark`, and `list_tasks` the 3.4 filters and `as_of`.
+The drill-down tools `get_run_timeline`, `get_stage_result`, `get_step`, `get_attempt` and `get_workflow_version` return the same bodies and errors as their REST operations (protocol §14). `search_runs`, `list_questions` and `list_workers` return the same `NOT_IMPLEMENTED` error as their REST operations (`501`) until the API 3.4 monitoring-reads task builds their handlers; a foreign or missing id still answers `NOT_FOUND`. `get_run` returns the 3.4 `as_of` and `watermark`, and `list_tasks` the 3.4 filters and `as_of`.
 
 `idempotency_key` replaces the `Idempotency-Key` header, which MCP tools cannot set per call. Worker operations have no MCP tool.
 

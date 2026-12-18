@@ -16,7 +16,7 @@ describe("task depends_on DAG (FD3, FD4)", () => {
   it("exposes get_breakdown_guide", async () => {
     const guide = await h.call("GET", "/breakdown-guide", { token: a.user.token });
     expect(guide.status).toBe(200);
-    expect(guide.body.version).toBe("2.0.0");
+    expect(guide.body.version).toBe("2.1.0");
     expect(guide.body.sizes).toHaveLength(4);
     expect(guide.body.sizes.map((row: { size: string }) => row.size)).toEqual(["S", "M", "L", "XL"]);
   });
@@ -87,6 +87,13 @@ describe("task depends_on DAG (FD3, FD4)", () => {
 
     const first = await claim(h, a.worker.token);
     expect(first?.run?.run_id).toBe(childStart.body.run_id);
+    // The dependent's steps read what the dependency delivered (upstream.md), right after the task.
+    expect(first?.inputs?.map((input: { ref: string }) => input.ref).slice(0, 3)).toEqual(["task", "upstream", "transcript"]);
+    const upstream = await h.call("GET", `/attempts/${first?.attempt_id}/inputs?ref=upstream`, { token: a.worker.token });
+    expect(upstream.status).toBe(200);
+    expect(upstream.text).toContain(`## Task \`${rootId}\``);
+    expect(upstream.text).toContain("(DONE)");
+    expect(upstream.text).toContain("root done");
   });
 
   it("fails the dependent when a dependency FAILED", async () => {

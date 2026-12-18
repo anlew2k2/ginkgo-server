@@ -23,6 +23,7 @@ import {
   asStringArray,
   type UnknownRecord,
 } from "../../lib/decode.ts";
+import { optionalUsageFields } from "../../domain/usage.ts";
 import { validateContract } from "./validate.ts";
 
 function body(name: string, value: unknown): UnknownRecord {
@@ -114,6 +115,7 @@ function decodeUsage(value: unknown): UsageInput | null {
     input_tokens: asInteger(usage["input_tokens"], "input_tokens"),
     output_tokens: asInteger(usage["output_tokens"], "output_tokens"),
     cached_tokens: asInteger(usage["cached_tokens"], "cached_tokens"),
+    ...optionalUsageFields(usage, ""),
   };
 }
 

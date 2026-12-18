@@ -52,6 +52,10 @@ export interface UsageInput {
   input_tokens: number;
   output_tokens: number;
   cached_tokens: number;
+  /** Optional since API 3.3; totals over every provider invocation of the attempt. */
+  cache_write_tokens?: number;
+  cost_usd?: number;
+  invocations?: number;
 }
 
 export interface CompletionInput {
@@ -75,4 +79,11 @@ export interface TaskListQuery {
   status: string | null;
   limit: number;
   cursor: string | null;
+  /** 1 to 32 task ids (API 3.4); unknown or foreign ids are omitted from the reply. Null: no id filter. */
+  taskIds: string[] | null;
+  /** Only tasks whose depends_on lists this task. */
+  dependsOn: string | null;
+  /** RFC 3339 time: only tasks whose updated_at is later. */
+  updatedAfter: string | null;
+  includeQuestionBodies: boolean;
 }

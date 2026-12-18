@@ -35,6 +35,11 @@ export function asInteger(value: unknown, path: string): number {
   throw new DecodeError(`${path}: expected an integer`);
 }
 
+export function asNonNegativeNumber(value: unknown, path: string): number {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  throw new DecodeError(`${path}: expected a non-negative number`);
+}
+
 export function asBoolean(value: unknown, path: string): boolean {
   if (typeof value !== "boolean") throw new DecodeError(`${path}: expected a boolean`);
   return value;

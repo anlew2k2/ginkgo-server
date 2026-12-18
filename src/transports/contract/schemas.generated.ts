@@ -175,7 +175,7 @@ export const CONTRACT_SCHEMA = {
     "InputRef": {
       "type": "string",
       "description": "`task`, `transcript`, `attempts`, `plan`, `stages/<stage_id>`, `deps/<step_key>`",
-      "pattern": "^(task|transcript|attempts|plan|stages/[a-z][a-z0-9-]{0,31}|deps/[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127})$"
+      "pattern": "^(task|upstream|transcript|attempts|plan|stages/[a-z][a-z0-9-]{0,31}|deps/[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127})$"
     },
     "ErrorBody": {
       "type": "object",
@@ -200,7 +200,8 @@ export const CONTRACT_SCHEMA = {
             "PAYLOAD_TOO_LARGE",
             "WORKFLOWS_UNAVAILABLE",
             "SCHEMA_MISMATCH",
-            "INTERNAL"
+            "INTERNAL",
+            "NOT_IMPLEMENTED"
           ]
         },
         "message": {
@@ -428,7 +429,9 @@ export const CONTRACT_SCHEMA = {
         "number",
         "step_id",
         "body",
-        "opened_at"
+        "opened_at",
+        "body_omitted",
+        "body_bytes"
       ],
       "properties": {
         "number": {
@@ -440,11 +443,20 @@ export const CONTRACT_SCHEMA = {
         },
         "body": {
           "type": "string",
-          "description": "result.md of the NEEDS_HUMAN attempt"
+          "description": "result.md of the NEEDS_HUMAN attempt; `\"\"` when `body_omitted` is true (API 3.4)."
         },
         "opened_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "body_omitted": {
+          "type": "boolean",
+          "description": "True when the caller asked for no bodies (`listTasks?include_question_bodies=false`)."
+        },
+        "body_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "UTF-8 byte length of the stored body"
         }
       }
     },
@@ -462,7 +474,9 @@ export const CONTRACT_SCHEMA = {
         "depends_on",
         "size",
         "created_at",
-        "updated_at"
+        "updated_at",
+        "status_since",
+        "latest_run_workflow_version"
       ],
       "properties": {
         "task_id": {
@@ -531,6 +545,22 @@ export const CONTRACT_SCHEMA = {
         "updated_at": {
           "type": "string",
           "format": "date-time"
+        },
+        "status_since": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Since when the task has its status: `created_at` without a run, otherwise the time of the newest run's latest status change (protocol §14)."
+        },
+        "latest_run_workflow_version": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/WorkflowVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Workflow version pinned by the newest run; null without a run."
         }
       }
     },
@@ -883,7 +913,23 @@ export const CONTRACT_SCHEMA = {
         },
         "cached_tokens": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Input tokens read from the provider's prompt cache."
+        },
+        "cache_write_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Input tokens written to the provider's prompt cache (billed above plain input); absent when the provider does not report it."
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Cost the provider itself reported for the attempt, in US dollars; absent when it reports none."
+        },
+        "invocations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Provider processes the attempt ran (a failed resume or a fallback to the next provider adds one). Token\ncounts and cost are totals over all of them, so the waste of failed invocations is counted; `provider` and\n`model` name the last one.\n"
         }
       }
     },
@@ -1089,7 +1135,10 @@ export const CONTRACT_SCHEMA = {
         "failure",
         "usage",
         "started_at",
-        "finished_at"
+        "finished_at",
+        "number",
+        "released_by",
+        "release_reason"
       ],
       "properties": {
         "attempt_id": {
@@ -1159,6 +1208,30 @@ export const CONTRACT_SCHEMA = {
             "null"
           ],
           "format": "date-time"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Position of the attempt in its step by (started_at, attempt_id), from 1"
+        },
+        "released_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "worker",
+            "user",
+            null
+          ],
+          "description": "Who released the run when this attempt was cancelled by a release"
+        },
+        "release_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000
         }
       }
     },
@@ -1171,7 +1244,13 @@ export const CONTRACT_SCHEMA = {
         "status",
         "depends_on",
         "actions",
-        "failed_attempts"
+        "failed_attempts",
+        "ordinal",
+        "instruction_step_id",
+        "origin_step_id",
+        "created_at",
+        "updated_at",
+        "result_attempt_id"
       ],
       "properties": {
         "step_id": {
@@ -1202,6 +1281,46 @@ export const CONTRACT_SCHEMA = {
           "type": "integer",
           "minimum": 0,
           "description": "Unsuccessful attempts counted against step_attempts"
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "instruction_step_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin_step_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/StepKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same-stage plan (PLAN) or synthesis (REPLAN) step whose completion created this step; null for DECLARED (protocol §14)."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "result_attempt_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The newest DONE or NO_OP attempt of the step, or null."
         }
       }
     },
@@ -1211,7 +1330,10 @@ export const CONTRACT_SCHEMA = {
         "stage_id",
         "index",
         "status",
-        "steps"
+        "steps",
+        "opened_at",
+        "closed_at",
+        "result_kind"
       ],
       "properties": {
         "stage_id": {
@@ -1229,6 +1351,26 @@ export const CONTRACT_SCHEMA = {
           "items": {
             "$ref": "#/$defs/Step"
           }
+        },
+        "opened_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "closed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "result_kind": {
+          "type": "string",
+          "enum": [
+            "synthesis",
+            "blocked_report",
+            "none"
+          ],
+          "description": "`synthesis` for PASS or NO_OP, `blocked_report` for FAILED with a stored report, otherwise `none` (protocol §14)."
         }
       }
     },
@@ -1243,7 +1385,9 @@ export const CONTRACT_SCHEMA = {
             "finished_early_at_stage",
             "stages",
             "attempts",
-            "open_questions"
+            "open_questions",
+            "as_of",
+            "watermark"
           ],
           "properties": {
             "finished_early_at_stage": {
@@ -1271,6 +1415,14 @@ export const CONTRACT_SCHEMA = {
               "items": {
                 "$ref": "#/$defs/Question"
               }
+            },
+            "as_of": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Database time of the read"
+            },
+            "watermark": {
+              "$ref": "#/$defs/Watermark"
             }
           }
         }
@@ -1296,6 +1448,660 @@ export const CONTRACT_SCHEMA = {
             "null"
           ],
           "description": "Result of the last closed stage: the result.md of its synthesis, or, for a run FAILED with STEP_BLOCKED, the\nreport (result_md) of the BLOCKED attempt (NG11). Null before any stage closed with a result.\n"
+        }
+      }
+    },
+    "BigintId": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "Watermark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transition_id",
+        "event_id"
+      ],
+      "properties": {
+        "transition_id": {
+          "$ref": "#/$defs/BigintId"
+        },
+        "event_id": {
+          "$ref": "#/$defs/BigintId"
+        }
+      }
+    },
+    "RunListItem": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Run"
+        },
+        {
+          "type": "object",
+          "required": [
+            "task_title",
+            "task_status",
+            "priority",
+            "status_since",
+            "current_stage_id",
+            "open_question_count",
+            "ready_step_count",
+            "ready_since",
+            "hold_expires_at",
+            "worker_last_seen_at",
+            "running_attempt"
+          ],
+          "properties": {
+            "task_title": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "First line of the task content, truncated to 200 characters."
+            },
+            "task_status": {
+              "$ref": "#/$defs/TaskStatus"
+            },
+            "priority": {
+              "$ref": "#/$defs/Priority"
+            },
+            "status_since": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "current_stage_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open_question_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ready_step_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ready_since": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "hold_expires_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "worker_last_seen_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "running_attempt": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "attempt_id",
+                    "step_id",
+                    "started_at",
+                    "lease_expires_at"
+                  ],
+                  "properties": {
+                    "attempt_id": {
+                      "$ref": "#/$defs/Uuid"
+                    },
+                    "step_id": {
+                      "$ref": "#/$defs/StepKey"
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "lease_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "Transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transition_id",
+        "entity_kind",
+        "entity_id",
+        "from_status",
+        "to_status",
+        "cause",
+        "at"
+      ],
+      "properties": {
+        "transition_id": {
+          "$ref": "#/$defs/BigintId"
+        },
+        "entity_kind": {
+          "type": "string",
+          "enum": [
+            "run",
+            "stage",
+            "step",
+            "attempt"
+          ]
+        },
+        "entity_id": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "from_status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "to_status": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "RunEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Projection of a stored event. RUN_RELEASED payload `by` maps to `released_by`. Copy `attempt_id`,\n`step_id`, `worker_name`, `reason` and `finished_early_at_stage` when the payload has them; otherwise null.\n",
+      "required": [
+        "event_id",
+        "kind",
+        "created_at",
+        "summary",
+        "finished_early_at_stage",
+        "attempt_id",
+        "step_id",
+        "released_by",
+        "worker_name",
+        "reason"
+      ],
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/BigintId"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "QUESTION_OPENED",
+            "RUN_DONE",
+            "RUN_FAILED",
+            "RUN_CANCELLED",
+            "LEASE_LOST",
+            "RUN_RELEASED"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 500
+        },
+        "finished_early_at_stage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "attempt_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/StepKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "released_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "lease",
+            "hitl",
+            "worker",
+            "user",
+            null
+          ]
+        },
+        "worker_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000
+        }
+      }
+    },
+    "RunTimeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "run_status",
+        "as_of",
+        "watermark",
+        "transitions",
+        "events",
+        "next_cursor",
+        "complete"
+      ],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "run_status": {
+          "$ref": "#/$defs/RunStatus"
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "watermark": {
+          "$ref": "#/$defs/Watermark"
+        },
+        "transitions": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/Transition"
+          }
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/RunEvent"
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "pattern": "^t(0|[1-9][0-9]{0,18})\\.e(0|[1-9][0-9]{0,18})$"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      }
+    },
+    "StageResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "stage_id",
+        "status",
+        "opened_at",
+        "closed_at",
+        "result_kind",
+        "result_md"
+      ],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "stage_id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/StageStatus"
+        },
+        "opened_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "closed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "result_kind": {
+          "type": "string",
+          "enum": [
+            "synthesis",
+            "blocked_report",
+            "none"
+          ]
+        },
+        "result_md": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "StepDetail": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Step"
+        },
+        {
+          "type": "object",
+          "required": [
+            "run_id",
+            "stage_id",
+            "content",
+            "attempts",
+            "attempts_total"
+          ],
+          "properties": {
+            "run_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "stage_id": {
+              "type": "string"
+            },
+            "content": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "attempts": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "$ref": "#/$defs/Attempt"
+              }
+            },
+            "attempts_total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "AttemptDetail": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Attempt"
+        },
+        {
+          "type": "object",
+          "required": [
+            "run_id",
+            "result_md"
+          ],
+          "properties": {
+            "run_id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "result_md": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "QuestionRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "run_id",
+        "step_id",
+        "attempt_id",
+        "body",
+        "opened_at",
+        "answer",
+        "answered_at",
+        "closed_at"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "run_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "step_id": {
+          "$ref": "#/$defs/StepKey"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "body": {
+          "type": "string"
+        },
+        "opened_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "answer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 65536
+        },
+        "answered_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "closed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+    "WorkerSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worker_id",
+        "name",
+        "last_seen_at",
+        "last_version",
+        "created_at",
+        "held_runs",
+        "held_run_count",
+        "running_attempts",
+        "running_attempt_count",
+        "foreign_held_run_count",
+        "foreign_running_attempt_count"
+      ],
+      "properties": {
+        "worker_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "last_seen_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "last_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "held_runs": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "run_id",
+              "task_id",
+              "hold_expires_at"
+            ],
+            "properties": {
+              "run_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "task_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "hold_expires_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "held_run_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "running_attempt_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "running_attempts": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "attempt_id",
+              "run_id",
+              "step_id",
+              "started_at",
+              "lease_expires_at"
+            ],
+            "properties": {
+              "attempt_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "run_id": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "step_id": {
+                "$ref": "#/$defs/StepKey"
+              },
+              "started_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lease_expires_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "foreign_held_run_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "foreign_running_attempt_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "WorkflowVersionDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "version",
+        "hash",
+        "description",
+        "index"
+      ],
+      "properties": {
+        "slug": {
+          "$ref": "#/$defs/Slug"
+        },
+        "version": {
+          "$ref": "#/$defs/WorkflowVersion"
+        },
+        "hash": {
+          "$ref": "#/$defs/WorkflowHash"
+        },
+        "description": {
+          "type": "string"
+        },
+        "index": {
+          "type": "object",
+          "additionalProperties": true
         }
       }
     },

@@ -15,6 +15,7 @@ import {
   STEP_TYPES,
 } from "../domain/vocabulary.ts";
 import { asBoolean, asDate, asInteger, asNullableDate, asNullableOneOf, asNullableString, asOneOf, asRecord, asString, asStringArray } from "../lib/decode.ts";
+import { optionalUsageFields } from "../domain/usage.ts";
 import type { DbRow } from "./db.ts";
 
 export function decodeSettings(row: DbRow): SettingsRecord {
@@ -73,6 +74,8 @@ export function decodeStage(row: DbRow): StageRecord {
     stage_id: asString(row["stage_id"], "stages.stage_id"),
     status: asOneOf(row["status"], STAGE_STATUSES, "stages.status"),
     result_md: asNullableString(row["result_md"], "stages.result_md"),
+    opened_at: asDate(row["opened_at"], "stages.opened_at"),
+    closed_at: asNullableDate(row["closed_at"], "stages.closed_at"),
   };
 }
 
@@ -91,6 +94,8 @@ export function decodeStep(row: DbRow): StepRecord {
     content: asNullableString(row["content"], "steps.content"),
     status: asOneOf(row["status"], STEP_STATUSES, "steps.status"),
     failed_attempts: asInteger(row["failed_attempts"], "steps.failed_attempts"),
+    created_at: asDate(row["created_at"], "steps.created_at"),
+    updated_at: asDate(row["updated_at"], "steps.updated_at"),
   };
 }
 
@@ -103,6 +108,7 @@ function decodeUsage(value: unknown): UsageInput | null {
     input_tokens: asInteger(record["input_tokens"], "attempts.usage.input_tokens"),
     output_tokens: asInteger(record["output_tokens"], "attempts.usage.output_tokens"),
     cached_tokens: asInteger(record["cached_tokens"], "attempts.usage.cached_tokens"),
+    ...optionalUsageFields(record, "attempts.usage."),
   };
 }
 

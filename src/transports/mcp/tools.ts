@@ -8,8 +8,10 @@ import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } fro
 import { getSettings, putSettings } from "../../handlers/settings.ts";
 import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate, decodeUserRelease } from "../contract/requests.ts";
+import { decodeTaskListQuery } from "../contract/queries.ts";
 import { CONTRACT_SCHEMA } from "../contract/schemas.generated.ts";
 import { toApiError } from "../contract/responses.ts";
+import { registerReadTools } from "./readTools.ts";
 
 const UUID_SCHEMA = { type: "string", format: "uuid" } as const;
 const SLUG_SCHEMA = { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } as const;
@@ -88,14 +90,20 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
   );
   tool(
     "list_tasks",
-    "List the caller's tasks, newest first (GET /tasks).",
-    objectSchema({ status: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string" } }, []),
-    async (args) =>
-      listTasks(deps, user, {
-        status: optionalString(args, "status"),
-        limit: typeof args["limit"] === "number" ? args["limit"] : 50,
-        cursor: optionalString(args, "cursor"),
-      }),
+    "List the caller's tasks, newest first (GET /tasks). Optional filters: task_ids (1 to 32; unknown or foreign ids are omitted), depends_on (dependents of a task), updated_after (RFC 3339), include_question_bodies (default true).",
+    objectSchema(
+      {
+        status: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        cursor: { type: "string" },
+        task_ids: { type: "array", minItems: 1, maxItems: 32, items: UUID_SCHEMA },
+        depends_on: UUID_SCHEMA,
+        updated_after: { type: "string", format: "date-time" },
+        include_question_bodies: { type: "boolean" },
+      },
+      [],
+    ),
+    async (args) => listTasks(deps, user, decodeTaskListQuery(args)),
   );
   tool(
     "get_task",
@@ -172,6 +180,7 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
     objectSchema({ run_id: UUID_SCHEMA, reason: { type: "string", minLength: 1, maxLength: 2000 } }, ["run_id"]),
     async (args) => releaseRun(deps, user, asString(args["run_id"], "run_id"), decodeUserRelease(without(args, "run_id"))),
   );
+  registerReadTools(tool, deps, user);
   tool("get_settings", "Get the caller's shared settings (GET /settings).", empty, async () => getSettings(deps, user));
   tool(
     "update_settings",

@@ -12,6 +12,7 @@ import type { Tx } from "../../repositories/db.ts";
 import { listStages, listSteps, setStepStatus } from "../../repositories/graph.ts";
 import { touchWorker } from "../../repositories/identity.ts";
 import { setRunWorker } from "../../repositories/runs.ts";
+import { findTask } from "../../repositories/tasks.ts";
 import type { HandlerDeps, WorkerCaller } from "../context.ts";
 import { ok, transact } from "../transaction.ts";
 import { expireLapsed } from "./expiry.ts";
@@ -62,6 +63,7 @@ async function claimStep(tx: Tx, run: RunRecord, steps: readonly StepRecord[], s
     closedEarlierStages: stages
       .filter((other) => other.stage_index < step.stage_index && (other.status === "PASS" || other.status === "NO_OP"))
       .map((other) => other.stage_id),
+    hasUpstream: ((await findTask(tx, run.task_id))?.depends_on.length ?? 0) > 0,
   });
   await setRunWorker(tx, run.run_id, worker.workerId);
   await setStepStatus(tx, run.run_id, [step.step_id], "RUNNING");

@@ -2,7 +2,7 @@
 import type { QuestionRecord, TaskRecord } from "../domain/entities.ts";
 import type { Priority, RunReason, RunStatus, TaskSize, TaskStatus } from "../domain/vocabulary.ts";
 import { RUN_REASONS, RUN_STATUSES, TASK_STATUSES } from "../domain/vocabulary.ts";
-import { asNullableOneOf, asNullableString, asOneOf, asString } from "../lib/decode.ts";
+import { asDate, asNullableOneOf, asNullableString, asOneOf, asString } from "../lib/decode.ts";
 import type { Db, DbRow } from "./db.ts";
 import { decodeQuestion, decodeTask } from "./rows.ts";
 
@@ -12,6 +12,10 @@ export interface TaskView {
   latest_run_id: string | null;
   run_status: RunStatus | null;
   run_reason: RunReason | null;
+  /** Workflow version pinned by the newest run; null without a run. */
+  latest_run_workflow_version: string | null;
+  /** `created_at` without a run, else the time of the newest run's latest status transition (protocol §14). */
+  status_since: Date;
   /** Keyset position: microseconds since the epoch of `created_at`. */
   created_us: string;
 }
@@ -115,6 +119,8 @@ function decodeView(row: DbRow): TaskView {
     latest_run_id: asNullableString(row["latest_run_id"], "task.latest_run_id"),
     run_status: asNullableOneOf(row["run_status"], RUN_STATUSES, "task.run_status"),
     run_reason: asNullableOneOf(row["run_reason"], RUN_REASONS, "task.run_reason"),
+    latest_run_workflow_version: asNullableString(row["latest_run_workflow_version"], "task.latest_run_workflow_version"),
+    status_since: asDate(row["status_since"], "task.status_since"),
     created_us: asString(row["created_us"], "task.created_us"),
   };
 }
@@ -125,24 +131,39 @@ export interface TaskViewQuery {
   status: TaskStatus | null;
   after: { createdUs: string; taskId: string } | null;
   limit: number;
+  /** API 3.4 filters (protocol §14); omitted means no filter. */
+  taskIds?: readonly string[] | null;
+  dependsOn?: string | null;
+  updatedAfter?: string | null;
 }
 
 /** Task views of one user, newest first, with keyset pagination. */
 export async function listTaskViews(db: Db, query: TaskViewQuery): Promise<TaskView[]> {
   const afterUs = query.after?.createdUs ?? null;
   const afterId = query.after?.taskId ?? null;
+  const taskIds = query.taskIds === undefined || query.taskIds === null ? null : [...query.taskIds];
+  const dependsOn = query.dependsOn ?? null;
+  const updatedAfter = query.updatedAfter ?? null;
   const rows = await db<DbRow[]>`
     with base as (
       select t.*, r.run_id as latest_run_id, r.status as run_status, r.reason as run_reason,
+        r.workflow_version as latest_run_workflow_version, coalesce(rt.at, r.started_at, t.created_at) as status_since,
         case when r.run_id is null then 'TODO' when r.status = 'RUNNING' then 'IN_PROGRESS' else r.status end as derived_status,
         ((extract(epoch from t.created_at) * 1000000)::bigint)::text as created_us
       from tasks t
       left join lateral (
-        select x.run_id, x.status, x.reason
+        select x.run_id, x.status, x.reason, x.workflow_version, x.started_at
         from runs x where x.task_id = t.task_id order by x.started_at desc, x.run_id desc limit 1
       ) r on true
+      left join lateral (
+        select tr.at from transitions tr
+        where tr.run_id = r.run_id and tr.entity_kind = 'run' order by tr.transition_id desc limit 1
+      ) rt on true
       where t.user_id = ${query.userId}
         and (${query.taskId}::uuid is null or t.task_id = ${query.taskId}::uuid)
+        and (${taskIds}::uuid[] is null or t.task_id = any(${taskIds}::uuid[]))
+        and (${dependsOn}::uuid is null or t.depends_on @> array[${dependsOn}::uuid])
+        and (${updatedAfter}::timestamptz is null or t.updated_at > ${updatedAfter}::timestamptz)
     )
     select * from base
     where (${query.status}::text is null or derived_status = ${query.status}::text)

@@ -16,7 +16,7 @@ export interface BreakdownGuide {
 }
 
 export const BREAKDOWN_GUIDE: BreakdownGuide = {
-  version: "2.0.0",
+  version: "2.1.0",
   summary:
     "Classify the user's brief top-down (XL, then L, then M, then S) and never size it down while a criterion of a larger size holds. S and M are one task each and never split. Splits go one level at a time: XL into L tasks only, L into M/S tasks only; never XL straight into M/S and never mixed child sizes. Confirm a non-trivial split with the user, create the tasks, and call start_task only on a leaf DAG: tasks that will not be split again.",
   sizes: [
@@ -48,7 +48,7 @@ export const BREAKDOWN_GUIDE: BreakdownGuide = {
     },
   ],
   dependencies:
-    "depends_on is an array of task ids of the same user (max 32). Omit, null or [] means no dependencies. No self-reference and no cycles. A started run stays WAITING_FOR_DEPS until every dependency's latest run is DONE; if a dependency FAILED or CANCELLED, the dependent run fails with DEPENDENCY_FAILED. A task that is split closes DONE at the end of define, which would release its dependents before any child has run, so start_task on the whole DAG at once only when it is a leaf DAG that is fully split. Never start_task a task that depends on a task not yet through define: keep it unstarted (update_task is refused while it has an active run), wait for that task to finish define, create its children, update_task the dependent's depends_on to the children's sinks (or to a verified contract task), then start_task.",
+    "depends_on is an array of task ids of the same user (max 32). Omit, null or [] means no dependencies. No self-reference and no cycles. A started run stays WAITING_FOR_DEPS until every dependency's latest run is DONE; if a dependency FAILED or CANCELLED, the dependent run fails with DEPENDENCY_FAILED. DONE means the dependency delivered, not that its code reached the base branch: a developer run ends with an open pull request. The dependent run reads each dependency's result (upstream.md, API 3.3) and decides its base: the merged base, a stacked branch on the open pull request, or asking to wait for the merge. A task that is split closes DONE at the end of define, which would release its dependents before any child has run, so start_task on the whole DAG at once only when it is a leaf DAG that is fully split. Never start_task a task that depends on a task not yet through define: keep it unstarted (update_task is refused while it has an active run), wait for that task to finish define, create its children, update_task the dependent's depends_on to the children's sinks (or to a verified contract task), then start_task.",
   workflows:
     "Pick workflow from list_workflows. Prefer developer for software changes; product-owner when the user needs a PRD before coding; universal for unfamiliar work that has no role profile yet.",
   content_hints:

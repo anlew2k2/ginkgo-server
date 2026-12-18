@@ -1,29 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "../helpers/harness.ts";
-
-interface RpcResult {
-  status: number;
-  message: any;
-}
-
-async function rpc(h: Harness, token: string | null, method: string, params: unknown, extraHeaders: Record<string, string> = {}): Promise<RpcResult> {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    accept: "application/json, text/event-stream",
-    "mcp-protocol-version": "2025-06-18",
-    ...extraHeaders,
-  };
-  if (token !== null) headers["authorization"] = `Bearer ${token}`;
-  const response = await h.app.fetch(
-    new Request("http://server.test/mcp", { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }),
-  );
-  const text = await response.text();
-  if ((response.headers.get("content-type") ?? "").startsWith("text/event-stream")) {
-    const data = text.split("\n").find((line) => line.startsWith("data:"));
-    return { status: response.status, message: data === undefined ? null : JSON.parse(data.slice(5)) };
-  }
-  return { status: response.status, message: text.length === 0 ? null : JSON.parse(text) };
-}
+import { rpc } from "../helpers/mcp.ts";
 
 describe("MCP over /mcp", () => {
   let h: Harness;
@@ -51,15 +28,23 @@ describe("MCP over /mcp", () => {
       "answer_questions",
       "cancel_task",
       "create_task",
+      "get_attempt",
       "get_breakdown_guide",
       "get_run",
       "get_run_result",
+      "get_run_timeline",
       "get_settings",
+      "get_stage_result",
+      "get_step",
       "get_task",
+      "get_workflow_version",
+      "list_questions",
       "list_runs",
       "list_tasks",
+      "list_workers",
       "list_workflows",
       "release_run",
+      "search_runs",
       "start_task",
       "update_settings",
       "update_task",

@@ -21,6 +21,8 @@ export interface InputContext {
   stageSteps: readonly InputStep[];
   /** Ids of the closed earlier stages, in stage order. */
   closedEarlierStages: readonly string[];
+  /** The run's task depends on other tasks (FD3): their results are an input (`upstream`). */
+  hasUpstream?: boolean;
 }
 
 function input(ref: string): InputRef {
@@ -38,9 +40,11 @@ function dependencyKeys(context: InputContext): string[] {
   return [...step.depends_on];
 }
 
-/** Inputs of a claim in protocol order: task, transcript, stages, plan, deps, attempts. */
+/** Inputs of a claim in protocol order: task, upstream, transcript, stages, plan, deps, attempts. */
 export function inputRefsFor(context: InputContext): InputRef[] {
-  const refs: InputRef[] = [input("task"), input("transcript")];
+  const refs: InputRef[] = [input("task")];
+  if (context.hasUpstream === true) refs.push(input("upstream"));
+  refs.push(input("transcript"));
   for (const stageId of context.closedEarlierStages) refs.push(input(`stages/${stageId}`));
   const planDone = context.stageSteps.some((other) => other.type === "plan" && other.status === "DONE");
   if (context.step.type !== "plan" && planDone) refs.push(input("plan"));
@@ -80,6 +84,39 @@ export function renderTranscript(entries: readonly TranscriptEntry[], earlierRun
   const sections = earlier.map((run) => `# Earlier run ${run.run_id} (${run.status})\n\n${renderEntries(run.entries)}`);
   sections.push(`# This run\n\n${renderEntries(entries)}`);
   return `# Transcript\n\n${sections.join("\n")}`;
+}
+
+/** A task this run's task depends on, with its newest run and that run's result. */
+export interface UpstreamTask {
+  task_id: string;
+  content: string;
+  run: { run_id: string; status: RunStatus; result_md: string | null } | null;
+}
+
+/** The task's title: its first non-empty line without Markdown heading marks, cut to 200 characters. */
+function taskTitle(content: string): string {
+  const line = content.split("\n").find((candidate) => candidate.trim() !== "") ?? "";
+  const title = line.replace(/^#+\s*/, "").trim();
+  return title.length > 200 ? `${title.slice(0, 199)}…` : title;
+}
+
+/**
+ * upstream.md (protocol §10): the result of each task this task depends on, in `depends_on` order. A dependency's run
+ * being DONE says what it delivered, not that its work reached the base branch (a pull request may still be open).
+ */
+export function renderUpstream(tasks: readonly UpstreamTask[]): string {
+  const sections = tasks.map((task) => {
+    const run = task.run === null ? "_No run._" : `Run \`${task.run.run_id}\` (${task.run.status})`;
+    const result = task.run?.result_md ?? "_No result._";
+    return `## Task \`${task.task_id}\` — ${taskTitle(task.content)}\n\n${run}\n\n${result.trim()}\n`;
+  });
+  return `# Upstream tasks\n\n${sections.length === 0 ? "_None._\n" : sections.join("\n")}`;
+}
+
+/** The result of a run: its last closed stage's result; a stage FAILED by a BLOCKED attempt holds that attempt's report (NG11). */
+export function runResultOf(stages: readonly { status: string; result_md: string | null }[]): string | null {
+  const withResult = stages.filter((stage) => stage.status === "PASS" || stage.status === "NO_OP" || (stage.status === "FAILED" && stage.result_md !== null));
+  return withResult.at(-1)?.result_md ?? null;
 }
 
 export interface EarlierAttempt {

@@ -15,6 +15,7 @@ export const ERROR_STATUS = {
   INTERNAL: 500,
   WORKFLOWS_UNAVAILABLE: 503,
   SCHEMA_MISMATCH: 503,
+  NOT_IMPLEMENTED: 501,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;

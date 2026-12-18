@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Ginkgo server API
-  version: "3.2"
+  version: "3.4"
   description: |
     Contract between `ginkgo-server`, its users (REST and MCP) and `ginkgo-worker`.
     Spec: `adrs/harness-sdlc/personal-agentic-software-factory/v3/` (operations.md, workflows.md, decisions.md).
@@ -25,6 +25,11 @@ info:
     - API 3.0 removes every Git shape of 2.0 (workspaces, intents, the merge endpoints, MERGE attempts, `git.*`,
       `writes_code`, `repository`, resolve steps, `RunResult.branches`); a worker refuses a server of another major
       version (C4).
+    - API 3.4 is additive over 3.3 (user-scoped reads for ginkgo-web): new read operations, new optional query
+      parameters on `listTasks`, and new fields on existing replies. No field, parameter or status was removed or
+      retyped. Run-scoped reads authorize before they expire lapsed leases or holds (A19, protocol §14).
+    - `501 NOT_IMPLEMENTED`: an operation whose handler is not built yet answers 501 after authentication, path
+      validation and ownership of its main id. The operations that list 501 keep their final `200` shape.
 servers:
   - url: /api/v1
 tags:
@@ -71,6 +76,37 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/WorkflowSummary" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /workflows/{slug}/versions/{version}:
+    get:
+      tags: [user]
+      operationId: getWorkflowVersion
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 drill-down-reads task builds this handler"
+      summary: |
+        Cached workflow_versions row. Any authenticated user may read a cached version; it is not task data.
+        Does not fetch the published workflow site. Do not UUID-check slug or version; validate Slug and
+        WorkflowVersion. Malformed slug or version answers 400. An uncached pair answers 404.
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/Slug" }
+        - name: version
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/WorkflowVersion" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowVersionDetail" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
   /breakdown-guide:
@@ -127,6 +163,31 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: task_ids
+          in: query
+          required: false
+          description: |
+            Comma-separated task UUIDs, at most 32. Empty, more than 32, or a malformed id answers 400.
+            Unknown or foreign ids are omitted from the reply.
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(,[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}){0,31}$"
+        - name: depends_on
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Uuid" }
+        - name: updated_after
+          in: query
+          required: false
+          description: >-
+            Tasks whose updated_at is strictly later. An updateTask not yet committed when a reply's as_of was taken can
+            carry an earlier updated_at, so poll with updated_after = the previous as_of minus an overlap (ginkgo-web uses
+            60 s) and merge replies by task_id.
+          schema: { type: string, format: date-time }
+        - name: include_question_bodies
+          in: query
+          required: false
+          schema: { type: boolean, default: true }
       responses:
         "200":
           description: OK
@@ -134,12 +195,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tasks, next_cursor]
+                required: [tasks, next_cursor, as_of]
                 properties:
                   tasks:
                     type: array
                     items: { $ref: "#/components/schemas/Task" }
                   next_cursor: { type: [string, "null"] }
+                  as_of: { type: string, format: date-time, description: Database time of the read }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
@@ -361,6 +423,222 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /runs:
+    get:
+      tags: [user]
+      operationId: searchRuns
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 monitoring-reads task builds this handler"
+      summary: |
+        The caller's runs across tasks, newest first by (started_at, run_id). Authenticate, then expire lapsed
+        leases and holds of the caller's active runs, then read. Lists carry no result_md and no step content.
+        Each item includes the task priority.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string }
+        - name: workflow
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Slug" }
+        - name: workflow_version
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/WorkflowVersion" }
+        - name: started_after
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: started_before
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: latest_only
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: status_changed_after
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [runs, next_cursor, as_of]
+                properties:
+                  runs:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: "#/components/schemas/RunListItem" }
+                  next_cursor: { type: [string, "null"] }
+                  as_of: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /runs/{run_id}/timeline:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [user]
+      operationId: getRunTimeline
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 drill-down-reads task builds this handler"
+      summary: |
+        Status history and domain events of one run after a cursor. Authorize first, then expire lapsed leases
+        and holds of this run, then read. Cursor t<transition_id>.e<event_id>.
+      parameters:
+        - name: after
+          in: query
+          required: false
+          schema: { type: string, pattern: "^t(0|[1-9][0-9]{0,18})\\.e(0|[1-9][0-9]{0,18})$" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 1000 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunTimeline" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /runs/{run_id}/stages/{stage_id}/result:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - $ref: "#/components/parameters/StageId"
+    get:
+      tags: [user]
+      operationId: getStageResult
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 drill-down-reads task builds this handler"
+      summary: Stored result of one stage. Authorize first. 404 when the stage is missing.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StageResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /runs/{run_id}/steps/{step_id}:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - $ref: "#/components/parameters/StepIdPath"
+    get:
+      tags: [user]
+      operationId: getStep
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 drill-down-reads task builds this handler"
+      summary: One step with instruction content and newest 200 attempts without result_md. Authorize first.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /tasks/{task_id}/questions:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [user]
+      operationId: listQuestions
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 monitoring-reads task builds this handler"
+      summary: |
+        Questions of the task, open and closed, by number. Optional run_id. With run_id, every page carries that
+        run's watermark.
+      parameters:
+        - name: run_id
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Uuid" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [questions, next_cursor, watermark]
+                properties:
+                  questions:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: "#/components/schemas/QuestionRecord" }
+                  next_cursor: { type: [string, "null"] }
+                  watermark:
+                    oneOf: [{ $ref: "#/components/schemas/Watermark" }, { type: "null" }]
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /workers:
+    get:
+      tags: [user]
+      operationId: listWorkers
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 monitoring-reads task builds this handler"
+      summary: The caller's workers. Nested runs and attempts only for the caller's tasks. Never token_hash.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [workers, truncated, as_of]
+                properties:
+                  workers:
+                    type: array
+                    maxItems: 200
+                    items: { $ref: "#/components/schemas/WorkerSummary" }
+                  truncated: { type: boolean }
+                  as_of: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
   /settings:
     get:
       tags: [user]
@@ -463,6 +741,29 @@ paths:
                     items: { $ref: "#/components/schemas/RunStatusEntry" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /attempts/{attempt_id}:
+    parameters:
+      - $ref: "#/components/parameters/AttemptId"
+    get:
+      tags: [user]
+      operationId: getAttempt
+      x-not-implemented: "501 NOT_IMPLEMENTED until the API 3.4 drill-down-reads task builds this handler"
+      summary: |
+        One attempt of a run whose task belongs to the caller, with result_md. Ownership is by task, never by
+        worker. A malformed id answers 400. Authorize first.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttemptDetail" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /attempts/{attempt_id}/inputs:
     parameters:
@@ -622,6 +923,16 @@ components:
       required: true
       description: Replaying a key with the same body returns the first response; a different body returns 409 IDEMPOTENCY_CONFLICT.
       schema: { type: string, minLength: 1, maxLength: 128 }
+    StageId:
+      name: stage_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z][a-z0-9-]{0,31}$" }
+    StepIdPath:
+      name: step_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/StepKey" }
 
   responses:
     BadRequest:
@@ -652,6 +963,18 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Unavailable:
       description: WORKFLOWS_UNAVAILABLE, or SCHEMA_MISMATCH when the database schema version differs from the server
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Internal:
+      description: INTERNAL, an unexpected error. The body never echoes SQL, tokens or request bodies.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotImplemented:
+      description: >-
+        NOT_IMPLEMENTED, an API 3.4 operation whose handler is not built yet. Answered only after authentication,
+        path validation and ownership of the main id; the operation's 200 shape is final.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -716,7 +1039,7 @@ components:
     InputRef:
       type: string
       description: "`task`, `transcript`, `attempts`, `plan`, `stages/<stage_id>`, `deps/<step_key>`"
-      pattern: "^(task|transcript|attempts|plan|stages/[a-z][a-z0-9-]{0,31}|deps/[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127})$"
+      pattern: "^(task|upstream|transcript|attempts|plan|stages/[a-z][a-z0-9-]{0,31}|deps/[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9.-]{0,127})$"
 
     ErrorBody:
       type: object
@@ -739,6 +1062,7 @@ components:
             - WORKFLOWS_UNAVAILABLE
             - SCHEMA_MISMATCH
             - INTERNAL
+            - NOT_IMPLEMENTED
         message: { type: string }
         details: { type: object, additionalProperties: true }
     Error:
@@ -826,15 +1150,23 @@ components:
           description: Set or clear the optional size label while no run is active.
     Question:
       type: object
-      required: [number, step_id, body, opened_at]
+      required: [number, step_id, body, opened_at, body_omitted, body_bytes]
       properties:
         number: { type: integer, minimum: 1 }
         step_id: { $ref: "#/components/schemas/StepKey" }
-        body: { type: string, description: result.md of the NEEDS_HUMAN attempt }
+        body:
+          type: string
+          description: result.md of the NEEDS_HUMAN attempt; `""` when `body_omitted` is true (API 3.4).
         opened_at: { type: string, format: date-time }
+        body_omitted:
+          type: boolean
+          description: True when the caller asked for no bodies (`listTasks?include_question_bodies=false`).
+        body_bytes: { type: integer, minimum: 0, description: UTF-8 byte length of the stored body }
     Task:
       type: object
-      required: [task_id, content, priority, workflow, status, reason, open_questions, latest_run_id, depends_on, size, created_at, updated_at]
+      required:
+        [task_id, content, priority, workflow, status, reason, open_questions, latest_run_id, depends_on, size, created_at, updated_at, status_since,
+        latest_run_workflow_version]
       properties:
         task_id: { $ref: "#/components/schemas/Uuid" }
         content: { type: string }
@@ -854,6 +1186,15 @@ components:
         size: { oneOf: [{ $ref: "#/components/schemas/TaskSize" }, { type: "null" }] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        status_since:
+          type: string
+          format: date-time
+          description: >-
+            Since when the task has its status: `created_at` without a run, otherwise the time of the newest run's
+            latest status change (protocol §14).
+        latest_run_workflow_version:
+          oneOf: [{ $ref: "#/components/schemas/WorkflowVersion" }, { type: "null" }]
+          description: Workflow version pinned by the newest run; null without a run.
 
     Limits:
       type: object
@@ -971,7 +1312,16 @@ components:
         model: { type: [string, "null"], maxLength: 128 }
         input_tokens: { type: integer, minimum: 0 }
         output_tokens: { type: integer, minimum: 0 }
-        cached_tokens: { type: integer, minimum: 0 }
+        cached_tokens: { type: integer, minimum: 0, description: "Input tokens read from the provider's prompt cache." }
+        cache_write_tokens: { type: integer, minimum: 0, description: "Input tokens written to the provider's prompt cache (billed above plain input); absent when the provider does not report it." }
+        cost_usd: { type: number, minimum: 0, description: "Cost the provider itself reported for the attempt, in US dollars; absent when it reports none." }
+        invocations:
+          type: integer
+          minimum: 1
+          description: |
+            Provider processes the attempt ran (a failed resume or a fallback to the next provider adds one). Token
+            counts and cost are totals over all of them, so the waste of failed invocations is counted; `provider` and
+            `model` name the last one.
     Completion:
       type: object
       additionalProperties: false
@@ -1049,7 +1399,7 @@ components:
         finished_at: { type: [string, "null"], format: date-time }
     Attempt:
       type: object
-      required: [attempt_id, step_id, worker_name, worker_version, workflow_version, status, failure, usage, started_at, finished_at]
+      required: [attempt_id, step_id, worker_name, worker_version, workflow_version, status, failure, usage, started_at, finished_at, number, released_by, release_reason]
       properties:
         attempt_id: { $ref: "#/components/schemas/Uuid" }
         step_id: { $ref: "#/components/schemas/StepKey" }
@@ -1068,9 +1418,12 @@ components:
         usage: { oneOf: [{ $ref: "#/components/schemas/Usage" }, { type: "null" }] }
         started_at: { type: string, format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
+        number: { type: integer, minimum: 1, description: "Position of the attempt in its step by (started_at, attempt_id), from 1" }
+        released_by: { type: [string, "null"], enum: [worker, user, null], description: Who released the run when this attempt was cancelled by a release }
+        release_reason: { type: [string, "null"], maxLength: 2000 }
     Step:
       type: object
-      required: [step_id, type, source, status, depends_on, actions, failed_attempts]
+      required: [step_id, type, source, status, depends_on, actions, failed_attempts, ordinal, instruction_step_id, origin_step_id, created_at, updated_at, result_attempt_id]
       properties:
         step_id: { $ref: "#/components/schemas/StepKey" }
         type: { $ref: "#/components/schemas/StepType" }
@@ -1083,9 +1436,21 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ActionId" }
         failed_attempts: { type: integer, minimum: 0, description: Unsuccessful attempts counted against step_attempts }
+        ordinal: { type: integer, minimum: 0 }
+        instruction_step_id: { type: [string, "null"] }
+        origin_step_id:
+          oneOf: [{ $ref: "#/components/schemas/StepKey" }, { type: "null" }]
+          description: >-
+            The same-stage plan (PLAN) or synthesis (REPLAN) step whose completion created this step; null for DECLARED
+            (protocol §14).
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        result_attempt_id:
+          oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }]
+          description: The newest DONE or NO_OP attempt of the step, or null.
     Stage:
       type: object
-      required: [stage_id, index, status, steps]
+      required: [stage_id, index, status, steps, opened_at, closed_at, result_kind]
       properties:
         stage_id: { type: string }
         index: { type: integer, minimum: 0 }
@@ -1093,11 +1458,17 @@ components:
         steps:
           type: array
           items: { $ref: "#/components/schemas/Step" }
+        opened_at: { type: string, format: date-time }
+        closed_at: { type: [string, "null"], format: date-time }
+        result_kind:
+          type: string
+          enum: [synthesis, blocked_report, none]
+          description: "`synthesis` for PASS or NO_OP, `blocked_report` for FAILED with a stored report, otherwise `none` (protocol §14)."
     RunDetail:
       allOf:
         - $ref: "#/components/schemas/Run"
         - type: object
-          required: [finished_early_at_stage, stages, attempts, open_questions]
+          required: [finished_early_at_stage, stages, attempts, open_questions, as_of, watermark]
           properties:
             finished_early_at_stage:
               type: [string, "null"]
@@ -1112,6 +1483,8 @@ components:
             open_questions:
               type: array
               items: { $ref: "#/components/schemas/Question" }
+            as_of: { type: string, format: date-time, description: Database time of the read }
+            watermark: { $ref: "#/components/schemas/Watermark" }
     RunResult:
       type: object
       required: [run_id, status, result_md]
@@ -1123,3 +1496,199 @@ components:
           description: |
             Result of the last closed stage: the result.md of its synthesis, or, for a run FAILED with STEP_BLOCKED, the
             report (result_md) of the BLOCKED attempt (NG11). Null before any stage closed with a result.
+
+    BigintId:
+      type: string
+      pattern: "^(0|[1-9][0-9]{0,18})$"
+    Watermark:
+      type: object
+      additionalProperties: false
+      required: [transition_id, event_id]
+      properties:
+        transition_id: { $ref: "#/components/schemas/BigintId" }
+        event_id: { $ref: "#/components/schemas/BigintId" }
+
+    RunListItem:
+      allOf:
+        - $ref: "#/components/schemas/Run"
+        - type: object
+          required: [task_title, task_status, priority, status_since, current_stage_id, open_question_count, ready_step_count, ready_since, hold_expires_at, worker_last_seen_at, running_attempt]
+          properties:
+            task_title:
+              type: string
+              maxLength: 200
+              description: First line of the task content, truncated to 200 characters.
+            task_status: { $ref: "#/components/schemas/TaskStatus" }
+            priority: { $ref: "#/components/schemas/Priority" }
+            status_since: { type: string, format: date-time }
+            current_stage_id: { type: [string, "null"] }
+            open_question_count: { type: integer, minimum: 0 }
+            ready_step_count: { type: integer, minimum: 0 }
+            ready_since: { type: [string, "null"], format: date-time }
+            hold_expires_at: { type: [string, "null"], format: date-time }
+            worker_last_seen_at: { type: [string, "null"], format: date-time }
+            running_attempt:
+              oneOf:
+                - type: "null"
+                - type: object
+                  additionalProperties: false
+                  required: [attempt_id, step_id, started_at, lease_expires_at]
+                  properties:
+                    attempt_id: { $ref: "#/components/schemas/Uuid" }
+                    step_id: { $ref: "#/components/schemas/StepKey" }
+                    started_at: { type: string, format: date-time }
+                    lease_expires_at: { type: string, format: date-time }
+
+    Transition:
+      type: object
+      additionalProperties: false
+      required: [transition_id, entity_kind, entity_id, from_status, to_status, cause, at]
+      properties:
+        transition_id: { $ref: "#/components/schemas/BigintId" }
+        entity_kind: { type: string, enum: [run, stage, step, attempt] }
+        entity_id: { type: string, maxLength: 200 }
+        from_status: { type: [string, "null"], maxLength: 32 }
+        to_status: { type: string, maxLength: 32 }
+        cause: { type: [string, "null"], maxLength: 64 }
+        at: { type: string, format: date-time }
+
+    RunEvent:
+      type: object
+      additionalProperties: false
+      description: |
+        Projection of a stored event. RUN_RELEASED payload `by` maps to `released_by`. Copy `attempt_id`,
+        `step_id`, `worker_name`, `reason` and `finished_early_at_stage` when the payload has them; otherwise null.
+      required: [event_id, kind, created_at, summary, finished_early_at_stage, attempt_id, step_id, released_by, worker_name, reason]
+      properties:
+        event_id: { $ref: "#/components/schemas/BigintId" }
+        kind: { type: string, enum: [QUESTION_OPENED, RUN_DONE, RUN_FAILED, RUN_CANCELLED, LEASE_LOST, RUN_RELEASED] }
+        created_at: { type: string, format: date-time }
+        summary: { type: [string, "null"], maxLength: 500 }
+        finished_early_at_stage: { type: [string, "null"], maxLength: 32 }
+        attempt_id: { oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }] }
+        step_id: { oneOf: [{ $ref: "#/components/schemas/StepKey" }, { type: "null" }] }
+        released_by: { type: [string, "null"], enum: [lease, hitl, worker, user, null] }
+        worker_name: { type: [string, "null"], maxLength: 200 }
+        reason: { type: [string, "null"], maxLength: 2000 }
+
+    RunTimeline:
+      type: object
+      additionalProperties: false
+      required: [run_id, run_status, as_of, watermark, transitions, events, next_cursor, complete]
+      properties:
+        run_id: { $ref: "#/components/schemas/Uuid" }
+        run_status: { $ref: "#/components/schemas/RunStatus" }
+        as_of: { type: string, format: date-time }
+        watermark: { $ref: "#/components/schemas/Watermark" }
+        transitions:
+          type: array
+          maxItems: 2000
+          items: { $ref: "#/components/schemas/Transition" }
+        events:
+          type: array
+          maxItems: 2000
+          items: { $ref: "#/components/schemas/RunEvent" }
+        next_cursor: { type: string, pattern: "^t(0|[1-9][0-9]{0,18})\\.e(0|[1-9][0-9]{0,18})$" }
+        complete: { type: boolean }
+
+    StageResult:
+      type: object
+      additionalProperties: false
+      required: [run_id, stage_id, status, opened_at, closed_at, result_kind, result_md]
+      properties:
+        run_id: { $ref: "#/components/schemas/Uuid" }
+        stage_id: { type: string }
+        status: { $ref: "#/components/schemas/StageStatus" }
+        opened_at: { type: string, format: date-time }
+        closed_at: { type: [string, "null"], format: date-time }
+        result_kind: { type: string, enum: [synthesis, blocked_report, none] }
+        result_md: { type: [string, "null"] }
+
+    StepDetail:
+      allOf:
+        - $ref: "#/components/schemas/Step"
+        - type: object
+          required: [run_id, stage_id, content, attempts, attempts_total]
+          properties:
+            run_id: { $ref: "#/components/schemas/Uuid" }
+            stage_id: { type: string }
+            content: { type: [string, "null"] }
+            attempts:
+              type: array
+              maxItems: 200
+              items: { $ref: "#/components/schemas/Attempt" }
+            attempts_total: { type: integer, minimum: 0 }
+
+    AttemptDetail:
+      allOf:
+        - $ref: "#/components/schemas/Attempt"
+        - type: object
+          required: [run_id, result_md]
+          properties:
+            run_id: { $ref: "#/components/schemas/Uuid" }
+            result_md: { type: [string, "null"] }
+
+    QuestionRecord:
+      type: object
+      additionalProperties: false
+      required: [number, run_id, step_id, attempt_id, body, opened_at, answer, answered_at, closed_at]
+      properties:
+        number: { type: integer, minimum: 1 }
+        run_id: { $ref: "#/components/schemas/Uuid" }
+        step_id: { $ref: "#/components/schemas/StepKey" }
+        attempt_id: { $ref: "#/components/schemas/Uuid" }
+        body: { type: string }
+        opened_at: { type: string, format: date-time }
+        answer: { type: [string, "null"], maxLength: 65536 }
+        answered_at: { type: [string, "null"], format: date-time }
+        closed_at: { type: [string, "null"], format: date-time }
+
+    WorkerSummary:
+      type: object
+      additionalProperties: false
+      required: [worker_id, name, last_seen_at, last_version, created_at, held_runs, held_run_count, running_attempts, running_attempt_count, foreign_held_run_count, foreign_running_attempt_count]
+      properties:
+        worker_id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string, maxLength: 200 }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        last_version: { type: [string, "null"], maxLength: 64 }
+        created_at: { type: string, format: date-time }
+        held_runs:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [run_id, task_id, hold_expires_at]
+            properties:
+              run_id: { $ref: "#/components/schemas/Uuid" }
+              task_id: { $ref: "#/components/schemas/Uuid" }
+              hold_expires_at: { type: [string, "null"], format: date-time }
+        held_run_count: { type: integer, minimum: 0 }
+        running_attempt_count: { type: integer, minimum: 0 }
+        running_attempts:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [attempt_id, run_id, step_id, started_at, lease_expires_at]
+            properties:
+              attempt_id: { $ref: "#/components/schemas/Uuid" }
+              run_id: { $ref: "#/components/schemas/Uuid" }
+              step_id: { $ref: "#/components/schemas/StepKey" }
+              started_at: { type: string, format: date-time }
+              lease_expires_at: { type: string, format: date-time }
+        foreign_held_run_count: { type: integer, minimum: 0 }
+        foreign_running_attempt_count: { type: integer, minimum: 0 }
+
+    WorkflowVersionDetail:
+      type: object
+      additionalProperties: false
+      required: [slug, version, hash, description, index]
+      properties:
+        slug: { $ref: "#/components/schemas/Slug" }
+        version: { $ref: "#/components/schemas/WorkflowVersion" }
+        hash: { $ref: "#/components/schemas/WorkflowHash" }
+        description: { type: string }
+        index: { type: object, additionalProperties: true }

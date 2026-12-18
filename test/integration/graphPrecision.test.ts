@@ -14,6 +14,9 @@ const NEWER_DONE = "bbbbbbbb-bbbb-4bbb-8bbb-000000000002";
 /** Two DONE attempts with identical times: the smaller id is the result (the documented order has no further key). */
 const TIE_SMALL = "11111111-1111-4111-8111-000000000001";
 const TIE_LARGE = "22222222-2222-4222-8222-000000000002";
+/** Two DONE attempts finished at the same instant: the later start wins although its id is larger. */
+const STARTED_EARLY = "33333333-3333-4333-8333-000000000001";
+const STARTED_LATE = "cccccccc-cccc-4ccc-8ccc-000000000002";
 
 const at = (micros: string): string => `2026-01-01 10:00:00.${micros}+00`;
 const t = (second: number): string => `2026-01-02 10:00:${String(second).padStart(2, "0")}+00`;
@@ -33,14 +36,24 @@ describe("run-graph derivations in SQL", () => {
       (${runId}, 'only.syn-old', 0, 'syn-old', 100, 'synthesis', 'REPLAN', 'DONE', ${at("000050")}, ${at("000100")}),
       (${runId}, 'only.syn-new', 0, 'syn-new', 101, 'synthesis', 'REPLAN', 'DONE', ${at("000060")}, ${at("000900")}),
       (${runId}, 'only.child', 0, 'child', 102, 'task', 'REPLAN', 'PENDING', ${at("000950")}, ${at("000950")}),
-      (${runId}, 'only.tied', 0, 'tied', 103, 'task', 'PLAN', 'DONE', ${at("000010")}, ${at("000010")})`;
+      (${runId}, 'only.tied', 0, 'tied', 103, 'task', 'PLAN', 'DONE', ${at("000010")}, ${at("000010")}),
+      (${runId}, 'only.fin-tie', 0, 'fin-tie', 104, 'task', 'PLAN', 'DONE', ${at("000010")}, ${at("000010")})`;
+    // A second stage where two DONE syntheses share updated_at; the higher ordinal is inserted first.
+    await sql`insert into stages (run_id, stage_index, stage_id, status) values (${runId}, 1, 'tie', 'RUNNING')`;
+    await sql`insert into steps (run_id, step_id, stage_index, local_id, ordinal, type, source, status, created_at, updated_at) values
+      (${runId}, 'tie.syn-hi', 1, 'syn-hi', 111, 'synthesis', 'REPLAN', 'DONE', ${at("000010")}, ${at("000700")})`;
+    await sql`insert into steps (run_id, step_id, stage_index, local_id, ordinal, type, source, status, created_at, updated_at) values
+      (${runId}, 'tie.syn-lo', 1, 'syn-lo', 110, 'synthesis', 'REPLAN', 'DONE', ${at("000010")}, ${at("000700")}),
+      (${runId}, 'tie.kid', 1, 'kid', 112, 'task', 'REPLAN', 'PENDING', ${at("000800")}, ${at("000800")})`;
     await sql`insert into attempts (attempt_id, run_id, step_id, worker_name, worker_version, status, lease_expires_at, started_at, finished_at, result_md) values
       (${EARLY}, ${runId}, 'only.syn-old', 'seed', '0.1.0', 'CANCELLED', ${at("000100")}, ${at("000100")}, ${at("000200")}, null),
       (${LATE}, ${runId}, 'only.syn-old', 'seed', '0.1.0', 'CANCELLED', ${at("000900")}, ${at("000900")}, ${at("000950")}, null),
       (${OLDER_DONE}, ${runId}, 'only.syn-new', 'seed', '0.1.0', 'DONE', ${at("000010")}, ${at("000010")}, ${at("000100")}, 'older'),
       (${NEWER_DONE}, ${runId}, 'only.syn-new', 'seed', '0.1.0', 'DONE', ${at("000010")}, ${at("000010")}, ${at("000900")}, 'newer'),
       (${TIE_LARGE}, ${runId}, 'only.tied', 'seed', '0.1.0', 'DONE', ${at("000010")}, ${at("000010")}, ${at("000500")}, 'large'),
-      (${TIE_SMALL}, ${runId}, 'only.tied', 'seed', '0.1.0', 'DONE', ${at("000010")}, ${at("000010")}, ${at("000500")}, 'small')`;
+      (${TIE_SMALL}, ${runId}, 'only.tied', 'seed', '0.1.0', 'DONE', ${at("000010")}, ${at("000010")}, ${at("000500")}, 'small'),
+      (${STARTED_EARLY}, ${runId}, 'only.fin-tie', 'seed', '0.1.0', 'DONE', ${at("000100")}, ${at("000100")}, ${at("000600")}, 'early start'),
+      (${STARTED_LATE}, ${runId}, 'only.fin-tie', 'seed', '0.1.0', 'DONE', ${at("000300")}, ${at("000300")}, ${at("000600")}, 'late start')`;
   });
   afterAll(async () => {
     await h.close();
@@ -75,6 +88,19 @@ describe("run-graph derivations in SQL", () => {
     // The input a dependent step reads (protocol §10) is the same attempt's result.
     expect(await stepResult(h.db.sql, runId, "only.syn-new")).toBe("newer");
     expect(await stepResult(h.db.sql, runId, "only.tied")).toBe("small");
+  });
+
+  it("breaks a finished_at tie by the later started_at before the attempt id, as stepResult does", async () => {
+    const detail = await runDetail(h, a.user.token, runId);
+    expect(stepOf(detail, "only.fin-tie").result_attempt_id).toBe(STARTED_LATE);
+    expect((await get(`/runs/${runId}/steps/only.fin-tie`)).result_attempt_id).toBe(STARTED_LATE);
+    expect(await stepResult(h.db.sql, runId, "only.fin-tie")).toBe("late start");
+  });
+
+  it("breaks an updated_at tie between REPLAN origin candidates by the lowest ordinal", async () => {
+    const detail = await runDetail(h, a.user.token, runId);
+    expect(stepOf(detail, "tie.kid").origin_step_id).toBe("tie.syn-lo");
+    expect((await get(`/runs/${runId}/steps/tie.kid`)).origin_step_id).toBe("tie.syn-lo");
   });
 
   it("derives a REPLAN origin from the DONE synthesis with the latest updated_at at full precision", async () => {

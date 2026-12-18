@@ -30,7 +30,8 @@ function pathArguments(
   params: Record<string, ParamKind>,
   queryNames: readonly string[] = [],
 ): { path: Record<string, string>; query: UnknownRecord } {
-  const unknown = Object.keys(args).filter((name) => !(name in params) && !queryNames.includes(name));
+  // Own keys only: `in` would accept names every object inherits (toString, constructor).
+  const unknown = Object.keys(args).filter((name) => !Object.hasOwn(params, name) && !queryNames.includes(name));
   if (unknown.length > 0) throw invalidRequest(`unknown arguments: ${unknown.join(", ")}`);
   const path: Record<string, string> = {};
   for (const [name, kind] of Object.entries(params)) {

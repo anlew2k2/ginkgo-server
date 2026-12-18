@@ -26,6 +26,9 @@ describe("drill-down MCP tools answer the REST Error bodies", () => {
   const cases: Case[] = [
     ["timeline limit 0", "/runs/RUN/timeline?limit=0", "get_run_timeline", () => ({ run_id: runId, limit: 0 }), 400, "INVALID_REQUEST"],
     ["timeline limit 2001", "/runs/RUN/timeline?limit=2001", "get_run_timeline", () => ({ run_id: runId, limit: 2001 }), 400, "INVALID_REQUEST"],
+    ["timeline limit 1.5", "/runs/RUN/timeline?limit=1.5", "get_run_timeline", () => ({ run_id: runId, limit: 1.5 }), 400, "INVALID_REQUEST"],
+    ["timeline limit -1", "/runs/RUN/timeline?limit=-1", "get_run_timeline", () => ({ run_id: runId, limit: -1 }), 400, "INVALID_REQUEST"],
+    ["timeline limit 10000", "/runs/RUN/timeline?limit=10000", "get_run_timeline", () => ({ run_id: runId, limit: 10000 }), 400, "INVALID_REQUEST"],
     ["timeline malformed cursor", "/runs/RUN/timeline?after=t01.e0", "get_run_timeline", () => ({ run_id: runId, after: "t01.e0" }), 400, "INVALID_REQUEST"],
     ["timeline malformed run id", "/runs/not-a-uuid/timeline", "get_run_timeline", () => ({ run_id: "not-a-uuid" }), 404, "NOT_FOUND"],
     ["timeline unknown run", `/runs/${missing}/timeline`, "get_run_timeline", () => ({ run_id: missing }), 404, "NOT_FOUND"],
@@ -65,6 +68,10 @@ describe("drill-down MCP tools answer the REST Error bodies", () => {
       ["get_stage_result", { run_id: runId, stage_id: "only", extra: true }],
       ["get_run_timeline", { run_id: runId, limit: "10" }],
       ["get_workflow_version", { slug: "quick" }],
+      // Names every object inherits are still unknown arguments.
+      ["get_run_timeline", { run_id: runId, toString: "x" }],
+      ["get_stage_result", { run_id: runId, stage_id: "only", constructor: "x" }],
+      ["get_attempt", { attempt_id: attemptId, hasOwnProperty: "x" }],
     ] as const) {
       const result = await callTool(h, a.user.token, tool, args);
       expect({ tool, isError: result.isError, code: result.body.error?.code }).toEqual({ tool, isError: true, code: "INVALID_REQUEST" });

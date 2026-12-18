@@ -45,6 +45,25 @@ export function decodeTimelineQuery(input: UnknownRecord): TimelineQuery {
   };
 }
 
+/** Decimal text: optional minus, integer digits without a leading zero, optional fraction digits. */
+const DECIMAL = /^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?$/;
+/** Digits beyond which an integer part is out of range anyway (and beyond exact doubles). */
+const MAX_INTEGER_DIGITS = 15;
+
+/**
+ * The REST `limit` text as the integer it denotes, judged on the text before any conversion: a double would round
+ * 2000.000000000000001 or 1999.999999999999999 to 2000. Text that is not decimal, has a non-zero fraction, or has an
+ * integer part too long to be in range answers the shared limit error; an integral value (2000 or 2000.0) is handed
+ * on as a number, so its range is judged once, with MCP's numbers, in `decodeTimelineQuery`.
+ */
+function integralLimit(text: string): number {
+  const match = DECIMAL.exec(text);
+  if (match === null) throw invalidLimit();
+  const [, sign = "", digits = "", fraction = ""] = match;
+  if (/[1-9]/.test(fraction) || digits.length > MAX_INTEGER_DIGITS) throw invalidLimit();
+  return sign === "-" ? -Number(digits) : Number(digits);
+}
+
 /** REST `GET /runs/{run_id}/timeline`: URL parameters to the inputs `decodeTimelineQuery` validates. Unknown ones are ignored. */
 export function timelineParams(params: URLSearchParams): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -52,10 +71,7 @@ export function timelineParams(params: URLSearchParams): Record<string, unknown>
   if (after !== null) out["after"] = after;
   const limit = params.get("limit");
   if (limit !== null) {
-    // A decimal number is handed on as a number, so its range and fraction are judged once, in `decodeTimelineQuery`;
-    // any other text is not a number at all.
-    if (!/^-?(0|[1-9][0-9]{0,15})(\.[0-9]{1,15})?$/.test(limit)) throw invalidLimit();
-    out["limit"] = Number(limit);
+    out["limit"] = integralLimit(limit);
   }
   return out;
 }

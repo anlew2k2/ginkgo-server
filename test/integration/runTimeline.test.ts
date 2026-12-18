@@ -212,7 +212,17 @@ describe("getRunTimeline", () => {
       const reply = await page(runId, query);
       expect({ query, status: reply.status, code: reply.body.error?.code }).toEqual({ query, status: 400, code: "INVALID_REQUEST" });
     }
-    for (const query of ["?limit=1", "?limit=2000", "?after=t0.e0&limit=1000", "?unknown=1"]) {
+    // Decimal text whose value is not an integer, although it rounds to one as a double (review B8).
+    for (const query of ["?limit=2000.000000000000001", "?limit=1999.999999999999999", "?limit=1.0000000000000000001"]) {
+      const reply = await page(runId, query);
+      expect({ query, status: reply.status, body: reply.body }).toEqual({
+        query,
+        status: 400,
+        body: { error: { code: "INVALID_REQUEST", message: "limit must be an integer from 1 to 2000" } },
+      });
+    }
+    // Integral decimal text denotes an integer and stays accepted.
+    for (const query of ["?limit=1", "?limit=2000", "?limit=2000.0", "?limit=1.000", "?after=t0.e0&limit=1000", "?unknown=1"]) {
       expect({ query, status: (await page(runId, query)).status }).toEqual({ query, status: 200 });
     }
   });

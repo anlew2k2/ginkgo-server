@@ -21,7 +21,7 @@ const READS: Record<string, Read> = {
   getRunResult: { method: "GET", path: (run) => `/runs/${run.runId}/result` },
   releaseRun: { method: "POST", path: (run) => `/runs/${run.runId}/release` },
   listQuestions: { method: "GET", path: (run) => `/tasks/${run.taskId}/questions` },
-  // 501 stubs (API 3.4) authorize the same way before they answer.
+  // The other API 3.4 reads (drill-down) authorize the same way.
   getRunTimeline: { method: "GET", path: (run) => `/runs/${run.runId}/timeline` },
   getStageResult: { method: "GET", path: (run) => `/runs/${run.runId}/stages/only/result` },
   getStep: { method: "GET", path: (run) => `/runs/${run.runId}/steps/only.synthesis` },

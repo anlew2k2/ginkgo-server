@@ -1,11 +1,11 @@
-// API 3.4 routes whose handlers later tasks build (protocol §14): routed, authenticated, path-validated and
-// ownership-checked, then 501 NOT_IMPLEMENTED over REST and MCP.
+// API 3.4 routes (protocol §14): every one is routed, authenticated, path-validated and ownership-checked over REST
+// and MCP. The handlers' own behaviour is covered by their tests (searchRuns, listQuestions, runTimeline, ...).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actors, claimStep, startTask, type Actors } from "../helpers/flow.ts";
 import { createHarness, type Harness } from "../helpers/harness.ts";
 import { callTool, rpc } from "../helpers/mcp.ts";
 
-describe("API 3.4 read routes before their handlers", () => {
+describe("API 3.4 read routes", () => {
   let h: Harness;
   let a: Actors;
   let taskId: string;
@@ -30,14 +30,12 @@ describe("API 3.4 read routes before their handlers", () => {
     `/attempts/${attemptId}`,
     "/workflows/quick/versions/v1.0.0",
     "/workflows/developer/versions/v2.10.0",
+    "/runs",
+    "/runs?status=RUNNING&limit=5",
+    `/tasks/${taskId}/questions`,
+    `/tasks/${taskId}/questions?run_id=${runId}`,
+    "/workers",
   ];
-
-  it("answers 501 NOT_IMPLEMENTED to the owner on every new route", async () => {
-    for (const path of paths()) {
-      const reply = await h.call("GET", path, { token: a.user.token });
-      expect({ path, status: reply.status, code: reply.body.error?.code }).toEqual({ path, status: 501, code: "NOT_IMPLEMENTED" });
-    }
-  });
 
   it("answers 401 without a token", async () => {
     for (const path of paths()) {
@@ -68,7 +66,7 @@ describe("API 3.4 read routes before their handlers", () => {
     }
   });
 
-  it("answers 404 for another user's or a missing task, run or attempt before 501", async () => {
+  it("answers 404 for another user's or a missing task, run or attempt", async () => {
     const bob = await actors(h, "stubs-bob");
     const missing = "00000000-0000-4000-8000-000000000000";
     const foreign = [`/runs/${runId}/timeline`, `/runs/${runId}/stages/only/result`, `/runs/${runId}/steps/only.synthesis`, `/attempts/${attemptId}`];
@@ -78,7 +76,7 @@ describe("API 3.4 read routes before their handlers", () => {
     }
   });
 
-  it("lists the MCP tool of each new operation; each answers NOT_IMPLEMENTED for an owned id and NOT_FOUND for a foreign one", async () => {
+  it("lists the MCP tool of each new operation and answers NOT_FOUND for a foreign id", async () => {
     const tools = await rpc(h, a.user.token, "tools/list", {});
     const names: string[] = tools.message.result.tools.map((tool: { name: string }) => tool.name);
     const added = ["search_runs", "get_run_timeline", "get_stage_result", "get_step", "get_attempt", "list_questions", "list_workers", "get_workflow_version"];
@@ -91,10 +89,6 @@ describe("API 3.4 read routes before their handlers", () => {
       get_attempt: { attempt_id: attemptId },
       get_workflow_version: { slug: "quick", version: "v1.0.0" },
     };
-    for (const [name, args] of Object.entries(owned)) {
-      const result = await callTool(h, a.user.token, name, args);
-      expect({ name, isError: result.isError, code: result.body.error?.code }).toEqual({ name, isError: true, code: "NOT_IMPLEMENTED" });
-    }
     const bob = await actors(h, "stubs-mcp-bob");
     for (const name of ["get_run_timeline", "get_stage_result", "get_step", "get_attempt"]) {
       const result = await callTool(h, bob.user.token, name, owned[name] ?? {});

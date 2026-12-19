@@ -36,8 +36,10 @@ describe("resume a run (API 3.5)", () => {
     const failed = await runDetail(h, a.user.token, failedRunId);
     expect(failed).toMatchObject({ status: "FAILED", reason: "STEP_BLOCKED" });
 
+    // A priority edit does not change what the task asks for, so it does not block a resume.
+    expect((await h.call("PATCH", `/tasks/${taskId}`, { token: a.user.token, body: { priority: "high" } })).status).toBe(200);
     const resumed = await h.call("POST", `/runs/${failedRunId}/resume`, { token: a.user.token });
-    expect(resumed.status).toBe(200);
+    expect(resumed.status).toBe(201);
     expect(resumed.body).toMatchObject({
       task_id: taskId,
       status: "RUNNING",
@@ -75,7 +77,7 @@ describe("resume a run (API 3.5)", () => {
       expect({ fromStage, status: refused.status }).toEqual({ fromStage, status: 400 });
     }
     const resumed = await h.call("POST", `/runs/${runId}/resume`, { token: a.user.token, body: { from_stage: "intake" } });
-    expect(resumed.status).toBe(200);
+    expect(resumed.status).toBe(201);
     const detail = await runDetail(h, a.user.token, resumed.body.run_id);
     expect(detail.stages.map((stage: { stage_id: string }) => stage.stage_id)).toEqual(["intake"]);
     await claimStep(h, a.worker.token, "intake.plan");
@@ -123,5 +125,29 @@ describe("resume a run (API 3.5)", () => {
     expect(transcript.text).toContain(`# Earlier run ${runId} (CANCELLED)`);
     expect(transcript.text).toContain("Which database?\n\n### Answer\n\n_Closed without an answer._");
     expect(transcript.text).not.toContain("_Not answered yet._");
+  });
+
+  it("resumes a dependent that failed with DEPENDENCY_FAILED once its upstream is resumed and DONE (R-8 AC3)", async () => {
+    const a = await actors(h, "dependent");
+    const upstream = await createTask(h, a.user.token);
+    const upstreamRun = await failAtBuild(h, a, upstream);
+    const downstream = await createTask(h, a.user.token, "quick", { depends_on: [upstream] });
+    const blocked = await h.call("POST", `/tasks/${downstream}/start`, { token: a.user.token });
+    expect(blocked.body).toMatchObject({ status: "FAILED", reason: "DEPENDENCY_FAILED" });
+
+    const early = await h.call("POST", `/runs/${blocked.body.run_id}/resume`, { token: a.user.token });
+    expect(early.status).toBe(201);
+    expect(early.body).toMatchObject({ status: "FAILED", reason: "DEPENDENCY_FAILED", resumed_from_run_id: blocked.body.run_id });
+
+    const resumedUp = await h.call("POST", `/runs/${upstreamRun}/resume`, { token: a.user.token });
+    await done(h, a.worker.token, (await claimStep(h, a.worker.token, "build.plan")).attempt_id, { nodes: [] });
+    await done(h, a.worker.token, (await claimStep(h, a.worker.token, "build.synthesis")).attempt_id, { stage_result: "PASS" });
+    await done(h, a.worker.token, (await claimStep(h, a.worker.token, "deliver.synthesis")).attempt_id, { stage_result: "PASS" });
+    expect((await runDetail(h, a.user.token, resumedUp.body.run_id)).status).toBe("DONE");
+
+    const later = await h.call("POST", `/runs/${early.body.run_id}/resume`, { token: a.user.token });
+    expect(later.status).toBe(201);
+    expect(later.body).toMatchObject({ status: "RUNNING", resumed_from_run_id: early.body.run_id });
+    await claimStep(h, a.worker.token, "only.synthesis");
   });
 });

@@ -129,7 +129,7 @@ const ROUTES: Route[] = [
   {
     method: "POST",
     pattern: /^\/runs\/([^/]+)\/resume$/,
-    run: user(async ({ deps, request, id }, caller) => json(200, await resumeRun(deps, caller, id, decodeResume(await readOptionalJsonBody(request))))),
+    run: user(async ({ deps, request, id }, caller) => json(201, await resumeRun(deps, caller, id, decodeResume(await readOptionalJsonBody(request))))),
   },
   // API 3.4 reads (protocol §14).
   {

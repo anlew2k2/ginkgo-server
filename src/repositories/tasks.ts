@@ -96,7 +96,10 @@ export async function updateTask(
 ): Promise<TaskRecord> {
   const rows = await db<DbRow[]>`update tasks set content = ${patch.content}, priority = ${patch.priority},
       workflow_slug = ${patch.workflow}, depends_on = ${patch.dependsOn}::uuid[], size = ${patch.size},
-      updated_at = clock_timestamp()
+      updated_at = clock_timestamp(),
+      -- R-8: only a change of what the task asks for invalidates a resume.
+      content_updated_at = case when content is distinct from ${patch.content} or workflow_slug is distinct from ${patch.workflow}
+          or depends_on is distinct from ${patch.dependsOn}::uuid[] then clock_timestamp() else content_updated_at end
     where task_id = ${taskId} returning *`;
   const row = rows[0];
   if (row === undefined) throw new Error(`task ${taskId} vanished during update`);

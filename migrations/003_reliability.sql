@@ -15,6 +15,12 @@ ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_reason_check;
 ALTER TABLE runs ADD CONSTRAINT runs_reason_check
   CHECK (reason IS NULL OR reason IN ('STEP_ATTEMPTS_EXHAUSTED', 'INFRA_ATTEMPTS_EXHAUSTED', 'STEP_BLOCKED', 'CANCELLED_BY_USER', 'DEPENDENCY_FAILED'));
 
+-- R-8: when the task's content, workflow or dependencies last changed; a run started before that cannot be resumed
+-- (its stage results and answers were for another specification). Priority and size edits do not count.
+ALTER TABLE tasks ADD COLUMN content_updated_at timestamptz;
+UPDATE tasks SET content_updated_at = updated_at;
+ALTER TABLE tasks ALTER COLUMN content_updated_at SET NOT NULL, ALTER COLUMN content_updated_at SET DEFAULT clock_timestamp();
+
 -- R-8: the run this run resumed (same task, same workflow version and hash). Its closed stages were carried over.
 ALTER TABLE runs ADD COLUMN resumed_from_run_id uuid REFERENCES runs (run_id);
 CREATE INDEX runs_resumed_from ON runs (resumed_from_run_id) WHERE resumed_from_run_id IS NOT NULL;

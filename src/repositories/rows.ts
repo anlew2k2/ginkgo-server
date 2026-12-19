@@ -41,6 +41,7 @@ export function decodeTask(row: DbRow): TaskRecord {
     size: asNullableOneOf(row["size"], TASK_SIZES, "tasks.size"),
     created_at: asDate(row["created_at"], "tasks.created_at"),
     updated_at: asDate(row["updated_at"], "tasks.updated_at"),
+    content_updated_at: asDate(row["content_updated_at"], "tasks.content_updated_at"),
   };
 }
 

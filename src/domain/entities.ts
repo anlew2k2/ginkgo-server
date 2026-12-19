@@ -42,6 +42,8 @@ export interface TaskRecord {
   size: TaskSize | null;
   created_at: Date;
   updated_at: Date;
+  /** API 3.5: when content, workflow or dependencies last changed (priority and size edits excluded). */
+  content_updated_at: Date;
 }
 
 export interface RunRecord {

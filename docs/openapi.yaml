@@ -438,7 +438,8 @@ paths:
         stored result and opens the resume point fresh. The resume point is the first stage that did not close, or an
         earlier `from_stage`. The new run records `resumed_from_run_id`, takes its limits from the current settings and
         waits for, or fails on, dependencies as a start does. 409 INVALID_STATE when the run is not the task's newest,
-        not FAILED or CANCELLED, the task changed after the run started, or the run's workflow version is not cached
+        not FAILED or CANCELLED, the task's content, workflow or dependencies changed after the run started (a
+        priority or size edit does not count), or the run's workflow version is not cached
         with its hash; 400 for an unknown `from_stage` or one after the first stage that did not close.
       requestBody:
         required: false
@@ -450,7 +451,7 @@ paths:
               properties:
                 from_stage: { type: string, pattern: "^[a-z][a-z0-9-]{0,31}$" }
       responses:
-        "200":
+        "201":
           description: The new run
           content:
             application/json:

@@ -46,7 +46,9 @@ async function checkResumable(tx: Db, task: TaskRecord, source: RunRecord): Prom
   if (newest?.run_id !== source.run_id) throw invalidState("only the task's newest run can be resumed");
   if (source.status !== "FAILED" && source.status !== "CANCELLED") throw invalidState("only a FAILED or CANCELLED run can be resumed");
   // Stage results and approvals were produced for the task as it was when the run started.
-  if (task.updated_at.getTime() > source.started_at.getTime()) throw invalidState("the task changed after this run started; start a new run instead");
+  if (task.content_updated_at.getTime() > source.started_at.getTime()) {
+    throw invalidState("the task's content, workflow or dependencies changed after this run started; start a new run instead");
+  }
   const version = await findWorkflowVersion(tx, source.workflow_slug, source.workflow_version);
   if (version === null || version.hash !== source.workflow_hash) {
     throw invalidState(`workflow ${source.workflow_slug}/${source.workflow_version} is not available with the run's hash; start a new run instead`);

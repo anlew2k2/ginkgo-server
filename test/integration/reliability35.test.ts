@@ -139,7 +139,10 @@ describe("API 3.5 release with affinity (R-6)", () => {
     const other = await h.createWorker(a.user.userId, "plain-other");
     const { runId } = await startTask(h, a.user.token, "quick");
     const work = await claimStep(h, a.worker.token, "only.synthesis");
-    await h.call("POST", `/attempts/${work.attempt_id}/release`, { token: a.worker.token, body: { reason: "no provider" } });
+    const plain = await h.call("POST", `/attempts/${work.attempt_id}/release`, { token: a.worker.token, body: { reason: "no provider" } });
+    // keep_hold: false hashes like the 3.4 body, so either form replays the stored reply.
+    const explicit = await h.call("POST", `/attempts/${work.attempt_id}/release`, { token: a.worker.token, body: { reason: "no provider", keep_hold: false } });
+    expect(explicit.body).toEqual(plain.body);
     expect((await runDetail(h, a.user.token, runId)).worker).toBeNull();
     expect((await claimStep(h, other.token, "only.synthesis")).run.run_id).toBe(runId);
   });

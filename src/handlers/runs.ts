@@ -2,8 +2,8 @@
 import { DEFAULT_LIMITS } from "../config/defaults.ts";
 import { ApiError, invalidState, notFound } from "../domain/errors.ts";
 import { runResultOf } from "../domain/inputs.ts";
-import type { ReleaseInput } from "../domain/requests.ts";
-import type { RunRecord } from "../domain/entities.ts";
+import type { LimitsInput, ReleaseInput } from "../domain/requests.ts";
+import type { RunRecord, SettingsRecord } from "../domain/entities.ts";
 import { isActiveRun, isTerminalRun, type RunStatus } from "../domain/vocabulary.ts";
 import { listAttemptsOfRun, lockRunningAttemptOfRun } from "../repositories/attempts.ts";
 import { inReadSnapshot, type Db } from "../repositories/db.ts";
@@ -26,6 +26,17 @@ import { runDetailBody, type RunDetailBody } from "./runViews.ts";
 import { runBody, type RunBody } from "./views.ts";
 import { lockTasksOfUser } from "../repositories/tasks.ts";
 
+/** The limits a new run pins from the user's shared settings (O11). */
+export function limitsOf(settings: SettingsRecord): LimitsInput {
+  return {
+    step_attempts: settings.step_attempts,
+    infra_attempts: settings.infra_attempts,
+    max_plan_steps: settings.max_plan_steps,
+    max_replans: settings.max_replans,
+    step_timeout_minutes: settings.step_timeout_minutes,
+  };
+}
+
 function startable(latest: RunRecord | undefined): boolean {
   return latest === undefined || latest.status === "FAILED" || latest.status === "CANCELLED";
 }
@@ -39,7 +50,7 @@ async function runBodies(db: Db, runs: readonly RunRecord[]): Promise<RunBody[]>
   return runs.map((run) => runBody(run, run.worker_id === null ? null : (names.get(run.worker_id) ?? null)));
 }
 
-async function lockedRunBody(db: Db, runId: string): Promise<RunBody> {
+export async function lockedRunBody(db: Db, runId: string): Promise<RunBody> {
   const run = await lockRun(db, runId);
   if (run === null) throw notFound("run");
   const [body] = await runBodies(db, [run]);
@@ -64,12 +75,7 @@ export async function startTask(deps: HandlerDeps, user: UserCaller, taskId: str
     await lockTasksOfUser(tx, user.userId, locked.depends_on);
     const settings = await ensureSettings(tx, user.userId, DEFAULT_LIMITS);
     const gate = await classifyDeps(tx, locked.depends_on);
-    const limits = {
-      step_attempts: settings.step_attempts,
-      max_plan_steps: settings.max_plan_steps,
-      max_replans: settings.max_replans,
-      step_timeout_minutes: settings.step_timeout_minutes,
-    };
+    const limits = limitsOf(settings);
     const base = {
       taskId,
       workflowSlug: version.slug,

@@ -47,6 +47,8 @@ export interface RunBody {
   workflow_hash: string;
   limits: LimitsInput;
   worker: RunWorkerView | null;
+  /** API 3.5: the run this run resumed, or null. */
+  resumed_from_run_id: string | null;
   started_at: string;
   finished_at: string | null;
 }
@@ -132,6 +134,7 @@ export function runBody(run: RunRecord, workerName: string | null): RunBody {
     workflow_hash: run.workflow_hash,
     limits: { ...run.limits },
     worker: run.worker_id === null || workerName === null ? null : { name: workerName },
+    resumed_from_run_id: run.resumed_from_run_id,
     started_at: run.started_at.toISOString(),
     finished_at: run.finished_at?.toISOString() ?? null,
   };
@@ -141,6 +144,7 @@ export function settingsBody(settings: SettingsRecord): SettingsBody {
   return {
     version: settings.version,
     step_attempts: settings.step_attempts,
+    infra_attempts: settings.infra_attempts,
     max_plan_steps: settings.max_plan_steps,
     max_replans: settings.max_replans,
     step_timeout_minutes: settings.step_timeout_minutes,

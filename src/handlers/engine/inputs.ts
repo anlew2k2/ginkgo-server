@@ -21,7 +21,7 @@ import { committedError, ok, transact } from "../transaction.ts";
 import { checkLease, leaseLost, lockOwnedAttempt } from "./attemptAccess.ts";
 
 function entry(question: QuestionRecord): TranscriptEntry {
-  return { number: question.number, step_id: question.step_id, body: question.body, answer: question.answer };
+  return { number: question.number, step_id: question.step_id, body: question.body, answer: question.answer, closed: question.closed_at !== null };
 }
 
 async function render(tx: Db, run: { run_id: string; task_id: string }, attempt: AttemptRecord, ref: string): Promise<string> {

@@ -25,12 +25,16 @@ export interface AnswerInput {
 
 export interface LimitsInput {
   step_attempts: number;
+  /** API 3.5: counted infrastructure failures (PROVIDER, HARNESS, lapsed lease) allowed per step. */
+  infra_attempts: number;
   max_plan_steps: number;
   max_replans: number;
   step_timeout_minutes: number;
 }
 
-export interface SettingsUpdateInput extends LimitsInput {
+export interface SettingsUpdateInput extends Omit<LimitsInput, "infra_attempts"> {
+  /** Optional in the request (API 3.5): absent keeps the stored value. */
+  infra_attempts: number | null;
   version: number;
   notify_webhook_url: string | null;
 }
@@ -73,6 +77,17 @@ export interface CompletionInput {
 /** Body of a release (NG4): the worker's reason is required, the user's optional. */
 export interface ReleaseInput {
   reason: string | null;
+}
+
+/** Body of a worker release (API 3.5 adds `keep_hold`: the run stays held by this worker until its hold lapses). */
+export interface WorkerReleaseInput {
+  reason: string;
+  keep_hold: boolean;
+}
+
+/** Body of POST /runs/{id}/resume (API 3.5): the stage to resume at; null = the first stage that did not close. */
+export interface ResumeInput {
+  from_stage: string | null;
 }
 
 export interface TaskListQuery {

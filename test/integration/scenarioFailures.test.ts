@@ -31,16 +31,17 @@ describe("lease expiry, failure counting and cancel", () => {
     const nodeA = await claimStep(h, w, "intake.a");
     const attempts = await h.call("GET", `/attempts/${nodeA.attempt_id}/inputs?ref=attempts`, { token: w });
     expect(attempts.text).toBe("# Earlier attempts\n\n_None._\n");
-    const failure = await complete(h, w, nodeA.attempt_id, { outcome: "FAILED", failure: { cause: "PROVIDER", detail: "rate limited" } });
+    const failure = await complete(h, w, nodeA.attempt_id, { outcome: "FAILED", failure: { cause: "INVALID_OUTPUT", detail: "no decision block" } });
     expect(failure.body).toMatchObject({ status: "FAILED", step_status: "READY", run_status: "RUNNING" });
     const retryA = await claimStep(h, w, "intake.a");
     const earlier = await h.call("GET", `/attempts/${retryA.attempt_id}/inputs?ref=attempts`, { token: w });
-    expect(earlier.text).toBe("# Earlier attempts\n\n- Attempt 1 — FAILED (PROVIDER): rate limited\n");
+    expect(earlier.text).toBe("# Earlier attempts\n\n- Attempt 1 — FAILED (INVALID_OUTPUT): no decision block\n");
     const synthesisWaits = await claim(h, w);
     expect(synthesisWaits).toBeNull();
 
     let detail = await runDetail(h, a.user.token, runId);
-    expect(stepOf(detail, "intake.check").failed_attempts).toBe(1);
+    // API 3.5: the lapsed lease counted against the infrastructure budget, not against step_attempts.
+    expect(stepOf(detail, "intake.check")).toMatchObject({ failed_attempts: 0, infra_failures: 1 });
     expect(detail.attempts.map((attempt: { status: string }) => attempt.status)).toContain("LEASE_LOST");
 
     // NG8: the worker runs a second attempt in another run; nothing else is claimable.
@@ -49,7 +50,13 @@ describe("lease expiry, failure counting and cancel", () => {
     expect(otherPlan.run.run_id).toBe(other.runId);
     expect(await claim(h, w)).toBeNull();
 
+    // A lapsed lease of the retry does not exhaust the agent's attempts (API 3.5); a second agent fault does.
     await h.expireLease(retryA.attempt_id);
+    detail = await runDetail(h, a.user.token, runId);
+    expect(detail).toMatchObject({ status: "RUNNING" });
+    expect(stepOf(detail, "intake.a")).toMatchObject({ status: "READY", failed_attempts: 1, infra_failures: 1 });
+    const third = await claimStep(h, w, "intake.a");
+    await complete(h, w, third.attempt_id, { outcome: "FAILED", failure: { cause: "TIMEOUT", detail: "step timeout" } });
     detail = await runDetail(h, a.user.token, runId);
     expect(detail).toMatchObject({ status: "FAILED", reason: "STEP_ATTEMPTS_EXHAUSTED" });
     expect(stepStatuses(detail)).toMatchObject({ "intake.a": "FAILED", "intake.synthesis": "CANCELLED" });

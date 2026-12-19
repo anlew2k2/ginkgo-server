@@ -40,17 +40,26 @@ export type Outcome = (typeof OUTCOMES)[number];
 
 /**
  * Failure causes (protocol §8). `BLOCKED` is the agent's own conclusion that it cannot do the step (NG11): never
- * retried, it fails the run at once. Every other cause counts against `step_attempts`.
+ * retried, it fails the run at once. `INVALID_OUTPUT` and `TIMEOUT` are agent faults and count against
+ * `step_attempts`; `PROVIDER` and `HARNESS` are infrastructure faults and count against `infra_attempts` (API 3.5),
+ * as does a lapsed lease.
  */
 export const FAILURE_CAUSES = ["PROVIDER", "INVALID_OUTPUT", "TIMEOUT", "HARNESS", "BLOCKED"] as const;
 export type FailureCause = (typeof FAILURE_CAUSES)[number];
+
+/** Which budget a counted failure uses (API 3.5): the agent's (`step_attempts`) or the infrastructure's. */
+export type FailureBudget = "agent" | "infra";
+
+export function budgetOf(cause: Exclude<FailureCause, "BLOCKED">): FailureBudget {
+  return cause === "PROVIDER" || cause === "HARNESS" ? "infra" : "agent";
+}
 
 /** Who released a run whose attempt was running (NG4). Holds also end by `lease` and `hitl` (NG9), with no attempt. */
 export const RELEASERS = ["worker", "user"] as const;
 export type ReleasedBy = (typeof RELEASERS)[number];
 
 /** Reasons stored on a run. */
-export const RUN_REASONS = ["STEP_ATTEMPTS_EXHAUSTED", "STEP_BLOCKED", "CANCELLED_BY_USER", "DEPENDENCY_FAILED"] as const;
+export const RUN_REASONS = ["STEP_ATTEMPTS_EXHAUSTED", "INFRA_ATTEMPTS_EXHAUSTED", "STEP_BLOCKED", "CANCELLED_BY_USER", "DEPENDENCY_FAILED"] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 
 /** Reasons a task reports: the run reasons plus the derived ones. */

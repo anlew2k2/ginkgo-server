@@ -1,6 +1,6 @@
 # Ginkgo server protocol semantics
 
-Companion to `openapi.yaml` (API 3.4). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
+Companion to `openapi.yaml` (API 3.5). It fixes the deterministic rules the server applies and the formats shared with `ginkgo-worker` and `ginkgo-workflows`. Source: spec v3 `operations.md`, `workflows.md`, `decisions.md` (no Git orchestration: NG1–NG7). Where this file and the spec disagree, the spec wins and this file is fixed.
 
 The server does no Git operation and has no notion of repository, branch or commit (NG2). Branches, commits, pushes and pull requests, when a task needs them, are the agent's work as the workflow instructs; the evidence is in `result.md`.
 
@@ -78,7 +78,7 @@ Terminal runs: `DONE`, `FAILED`, `CANCELLED`. A task has at most one non-termina
 
 Run status refresh (after every change to a non-terminal, non-cancelling, non-`WAITING_FOR_DEPS` run): `WAITING_FOR_HITL` when no step is `READY` or `RUNNING` and at least one question is open; otherwise `RUNNING`.
 
-Run `reason`: `STEP_ATTEMPTS_EXHAUSTED`, `STEP_BLOCKED` (NG11), `CANCELLED_BY_USER`, or `DEPENDENCY_FAILED` (FD4). Task `reason`: run `reason` if set; `WAITING_FOR_ANSWER` when waiting for HITL; `WAITING_FOR_DEPENDENCIES` when the run is `WAITING_FOR_DEPS`; otherwise null.
+Run `reason`: `STEP_ATTEMPTS_EXHAUSTED`, `INFRA_ATTEMPTS_EXHAUSTED` (API 3.5), `STEP_BLOCKED` (NG11), `CANCELLED_BY_USER`, or `DEPENDENCY_FAILED` (FD4). Task `reason`: run `reason` if set; `WAITING_FOR_ANSWER` when waiting for HITL; `WAITING_FOR_DEPENDENCIES` when the run is `WAITING_FOR_DEPS`; otherwise null.
 
 ## 3b. Task dependencies (FD3, FD4)
 
@@ -113,7 +113,9 @@ Several steps of a run may be `READY` at once; the claim still runs them one at 
 
 **Plan `DONE`:** add each node as step `<stage>.<node.id>`, `source: PLAN`, `type: task`, `content` = node content, `depends_on` local ids mapped to keys of the same stage. A node id that collides with an existing key: `409 INVALID_STATE`. Reserved local ids, rejected with `400 INVALID_REQUEST`: `lock` (a ref component may not end in `.lock`), and `<declared synthesis id>-<digits>` of the stage (replan ids). A dependency on an unknown id or on a synthesis, or a dependency cycle among the new nodes: `400 INVALID_REQUEST` (state integrity: such a graph could never finish).
 
-**Synthesis `DONE` with `nodes` (replan, O7):** the synthesis becomes `DONE`; nodes are added with `source: REPLAN` (same node rules as a plan); then a new synthesis `<stage>.<declared synthesis local id>-<r>` with `r = replans_used + 1`, `source: REPLAN`, `instruction_step_id` = declared synthesis id; `replans_used += 1`. `replans_used` counts the whole run, so `r` keeps increasing across stages and `max_replans` is a budget for the run. The server does not enforce `max_replans` (the worker checks `replans_left`).
+**Synthesis `DONE` with `nodes` (replan, O7):** the synthesis becomes `DONE`; nodes are added with `source: REPLAN` (same node rules as a plan); then a new synthesis `<stage>.<declared synthesis local id>-<r>` with `r = replans_used + 1`, `source: REPLAN`, `instruction_step_id` = declared synthesis id; `replans_used += 1`. `replans_used` counts the whole run, so `r` keeps increasing across stages and `max_replans` is a budget for the run. Since API 3.5 the server enforces it too: a replan when `replans_used >= max_replans` answers `409 INVALID_STATE` (the worker also checks `replans_left`).
+
+**Plan budget (API 3.5).** A plan or replan completion with more than `max_plan_steps` nodes answers `400 INVALID_REQUEST`; the attempt stays `RUNNING` (section 8).
 
 **Synthesis `DONE` with `stage_result`, or synthesis `NO_OP`:** the synthesis step becomes `DONE` (or `NO_OP`); the stage becomes `PASS`/`NO_OP` and stores the attempt's `result_md` as the stage result. The next stage opens; after the last stage, the run becomes `DONE`.
 
@@ -129,8 +131,9 @@ Several steps of a run may be `READY` at once; the claim still runs them one at 
 - **Waiting for an answer (NG9).** When a run becomes `WAITING_FOR_HITL`, it loses its holder in the same transaction: event `RUN_RELEASED {by: "hitl", worker_name}`. After the answer, any free worker may claim it.
 - **Attempts per worker (NG8).** The server sets no limit on how many `RUNNING` attempts a worker has, each in another run; the worker claims only while it has a free agent slot, and its `worker.max_agents` in `settings.yaml` is the only limit. The claim takes, first, a run the worker holds, else a run no worker holds (and the worker becomes its holder); each must be `RUNNING` with a `READY` step and no `RUNNING` attempt, in this order: task priority (`high` > `medium` > `low`), earlier run start, run id. `mode: personal` limits the unheld runs to the worker's own user's tasks (I3).
 - **One step at a time (NG3).** A run never has two `RUNNING` attempts (unique index); a claim never picks a step of a run that has one. Within the run, the claim picks the `READY` step with the lowest stage index, then the lowest ordinal, so plan nodes run in creation order while `depends_on` still holds.
-- **Lease expiry** (section 5) does not release the run: the step goes back to `READY` (counted) and the run waits for the same worker to claim again, until the hold ends.
+- **Lease expiry** (section 5) does not release the run: the step goes back to `READY` (counted against `infra_attempts`, section 8) and the run waits for the same worker to claim again, until the hold ends.
 - **Worker release** `POST /attempts/{id}/release {reason}`: the worker cannot do the work (no usable provider, a missing tool or permission it cannot fix). Checks in `complete` order (section 8, with this body). The attempt becomes `CANCELLED` (no failure, not counted) and records who released it and why (`released_by`, `release_reason`, shown in `attempts.md`, section 10); its step becomes `READY` (`CANCELLED` in a `CANCELLING` run); `runs.worker_id` becomes null; event `RUN_RELEASED` with payload `{by: "worker", worker_name, reason}`; then readiness and status refresh. The response (`CompletionAck`) is stored like a completion, so the same body replays it and another body (or a later `complete`) answers `409 ATTEMPT_CLOSED`.
+- **Release with affinity (API 3.5)** `{reason, keep_hold: true}`: as above, except that the run keeps its holder and its current `hold_expires_at` (not renewed) and no `RUN_RELEASED` is recorded. Only that worker claims the run until the hold lapses; then lazy hold expiry returns it to the pool (`RUN_RELEASED {by: "lease"}`). The worker sets it when its run folder holds work of the run, so a transient release (shutdown, crash restart, every provider cooling down) does not move the run to a worker without that folder. The request hash covers `keep_hold` only when it is true, so a 3.4 body replays unchanged.
 - **User release** `POST /runs/{id}/release {reason?}` (MCP `release_run`): the owner returns a non-terminal run to the pool, typically when its worker is gone. A finished run: `409 INVALID_STATE`. A run without holder and without a running attempt is returned unchanged (no event). Otherwise the same effect as a worker release, on the run's running attempt if there is one, with payload `{by: "user", reason?}`. The cancelled attempt has no stored response, so that worker's next `heartbeat`, `complete`, `release` or input read answers `409 LEASE_LOST`.
 - **Run statuses (NG10)** `POST /run-statuses {run_ids: [1..200 uuids]}`: `{runs: [{run_id, status, finished_at}]}` for the given runs in which the calling worker has at least one attempt, ordered by run id; other ids are omitted. The worker deletes the folder of a finished run 7 days after `finished_at`.
 - A worker that takes over a released run starts with an empty run folder and continues from the stored stage results (NG4, NG5).
@@ -148,7 +151,8 @@ Apply, for an attempt of a non-terminal run:
 | `DONE` | Step `DONE`; plan/synthesis rules of section 6 (including `finish_run`) |
 | `NO_OP` | Step `NO_OP` (synthesis: stage `NO_OP`) |
 | `NEEDS_HUMAN` | Step `WAITING_FOR_HITL`; open question number `task.next_question_number++` with `body = result_md` |
-| `FAILED` counted (`PROVIDER`, `INVALID_OUTPUT`, `TIMEOUT`, `HARNESS`) or `LEASE_LOST` | `failed_attempts += 1`; below `step_attempts`: step `READY`; else step `FAILED`, stage `FAILED`, run `FAILED` (`STEP_ATTEMPTS_EXHAUSTED`) |
+| `FAILED` agent fault (`INVALID_OUTPUT`, `TIMEOUT`) | `failed_attempts += 1`; below `step_attempts`: step `READY`; else step `FAILED`, stage `FAILED`, run `FAILED` (`STEP_ATTEMPTS_EXHAUSTED`) |
+| `FAILED` infrastructure fault (`PROVIDER`, `HARNESS`) or `LEASE_LOST` (API 3.5) | `infra_failures += 1`; below `infra_attempts`: step `READY`; else step `FAILED`, stage `FAILED`, run `FAILED` (`INFRA_ATTEMPTS_EXHAUSTED`). A lapsed lease or a provider outage does not use up the attempts the agent has to produce a valid result. |
 | `FAILED` `BLOCKED` (NG11) | The agent concluded it cannot do the step. Not counted, never retried: step `FAILED`, stage `FAILED` with the attempt's `result_md` (the report) as its result, run `FAILED` (`STEP_BLOCKED`); the rest of the run is cancelled as for any run failure. `GET /runs/{id}/result` returns that report. |
 | `CANCELLED` | Step `CANCELLED` if the run is `CANCELLING`, else `READY` (not counted) |
 
@@ -208,6 +212,8 @@ When the task was started again after a `FAILED` or `CANCELLED` run, the questio
 ```
 
 Without such earlier runs the file is exactly the single-run form above.
+
+`transcript.md` renders a question that was closed without an answer (its run ended or was cancelled) as `_Closed without an answer._` instead of `_Not answered yet._` (API 3.5).
 
 `attempts.md`:
 
@@ -292,3 +298,22 @@ Cursors of these reads are opaque, unpadded base64url; any other text, including
 - `getStep`: the step as `getRun` shows it, plus `run_id`, `stage_id`, its instruction content (null for a DECLARED step), its newest 200 attempts by `started_at`, then `attempt_id`, listed oldest first without `result_md`, and `attempts_total`. It is read in one snapshot; a step the run does not have answers `404`.
 - `getAttempt`: the attempt as `getRun` shows it, plus `run_id` and its `result_md`, for the user who owns its run's task only, never for the user of the worker that ran it. No request hash, stored response, input refs, lease or worker id.
 - `getWorkflowVersion`: a cached `workflow_versions` row with its index as stored. A cached version is not task data, so any authenticated user may read it and nothing expires. An uncached pair answers `404`; the published workflow site is never fetched (A17).
+
+## 15. Resuming a run (API 3.5)
+
+`POST /runs/{id}/resume {from_stage?}` (MCP `resume_run`) creates a new run of the run's task that continues where the run stopped instead of starting from stage 0. Recovery options, from the lightest: a step retry (automatic, section 8); a resume at the first stage that did not close; a resume at an earlier closed stage (`from_stage`, a stage restart); a new start (`POST /tasks/{id}/start`, current workflow version, stage 0); cancel.
+
+Checks, after authorize-then-expire (A19), under the task lock:
+
+- the run is the task's newest run and is `FAILED` or `CANCELLED`, so no other run of the task is active (`409 INVALID_STATE`);
+- the task was not updated after the run started (`tasks.updated_at <= runs.started_at`): stage results and answers were given for that content (`409`);
+- the run's workflow version is cached with the run's hash (`409`);
+- `from_stage`, when given, names a stage of that version at or before the first stage that did not close (`400`).
+
+Effect: a run row with the source run's `workflow_slug`, `workflow_version`, `workflow_hash` and `stage_count`, limits from the current settings (as a start), and `resumed_from_run_id` = the source run. Every stage before the resume point is copied with its status (`PASS` or `NO_OP`), stored result and original `opened_at`/`closed_at`; it has no steps in the new run, and its result reaches later steps as `stages/<id>` as usual. Dependencies are classified as at start (section 4): failed → the new run is `FAILED` `DEPENDENCY_FAILED`; waiting → `WAITING_FOR_DEPS`, and promotion opens the resume point (the next stage after the copied ones); ready → the resume point opens and the run settles. Questions and answers of earlier runs reach the new run through `transcript.md` (section 10). The source run is not changed.
+
+A worker that claims a step of a resumed run sees `run.resumed_from_run_id` and takes over that run's folder when it still has it; otherwise the folder starts empty and the moved-run rules apply (NG4, NG5).
+
+## 16. Transition guard (API 3.5)
+
+A `BEFORE UPDATE OF status` trigger on `runs`, `stages`, `steps` and `attempts` rejects any status change outside the state machines of section 3: a terminal run, stage, step or attempt never changes status; a `CANCELLING` run only becomes `CANCELLED`; a stage only leaves `RUNNING`; a step moves `PENDING → READY | CANCELLED`, `READY → RUNNING | CANCELLED`, `RUNNING → READY | DONE | NO_OP | WAITING_FOR_HITL | FAILED | CANCELLED`, `WAITING_FOR_HITL → READY | CANCELLED`. A violation raises and rolls the transaction back (`500 INTERNAL`): it is a server defect, never a client error.

@@ -151,7 +151,7 @@ export const CONTRACT_SCHEMA = {
     },
     "FailureCause": {
       "type": "string",
-      "description": "`BLOCKED`: the agent concluded it cannot do the step; not retried, the step, stage and run fail at once\n(`STEP_BLOCKED`, NG11) and `result_md` is the report. `INVALID_OUTPUT`: unusable agent output. Every cause\nexcept `BLOCKED` counts against `step_attempts`.\n",
+      "description": "`BLOCKED`: the agent concluded it cannot do the step; not retried, the step, stage and run fail at once\n(`STEP_BLOCKED`, NG11) and `result_md` is the report. `INVALID_OUTPUT`: unusable agent output.\n`INVALID_OUTPUT` and `TIMEOUT` count against `step_attempts`; `PROVIDER` and `HARNESS` against `infra_attempts`\n(API 3.5).\n",
       "enum": [
         "PROVIDER",
         "INVALID_OUTPUT",
@@ -167,6 +167,7 @@ export const CONTRACT_SCHEMA = {
         "WAITING_FOR_ANSWER",
         "WAITING_FOR_DEPENDENCIES",
         "STEP_ATTEMPTS_EXHAUSTED",
+        "INFRA_ATTEMPTS_EXHAUSTED",
         "STEP_BLOCKED",
         "CANCELLED_BY_USER",
         "DEPENDENCY_FAILED"
@@ -568,6 +569,7 @@ export const CONTRACT_SCHEMA = {
       "type": "object",
       "required": [
         "step_attempts",
+        "infra_attempts",
         "max_plan_steps",
         "max_replans",
         "step_timeout_minutes"
@@ -576,7 +578,15 @@ export const CONTRACT_SCHEMA = {
         "step_attempts": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 10
+          "maximum": 10,
+          "description": "Agent faults (INVALID_OUTPUT",
+          "TIMEOUT) allowed per step": null
+        },
+        "infra_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "API 3.5. Infrastructure faults (PROVIDER, HARNESS, a lapsed lease) allowed per step; default 6"
         },
         "max_plan_steps": {
           "type": "integer",
@@ -643,6 +653,12 @@ export const CONTRACT_SCHEMA = {
           "minimum": 1,
           "maximum": 10
         },
+        "infra_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "API 3.5; absent keeps the stored value"
+        },
         "max_plan_steps": {
           "type": "integer",
           "minimum": 1,
@@ -704,6 +720,17 @@ export const CONTRACT_SCHEMA = {
         },
         "workflow_hash": {
           "$ref": "#/$defs/WorkflowHash"
+        },
+        "resumed_from_run_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API 3.5. The run this run resumed; a worker that still has that run's folder takes it over."
         }
       }
     },
@@ -1064,6 +1091,7 @@ export const CONTRACT_SCHEMA = {
         "workflow_hash",
         "limits",
         "worker",
+        "resumed_from_run_id",
         "started_at",
         "finished_at"
       ],
@@ -1109,6 +1137,17 @@ export const CONTRACT_SCHEMA = {
             }
           ],
           "description": "The worker holding the run (NG8, NG9): set by a claim; null again after a release, an expired hold, or when\nthe run starts waiting for an answer. A finished run keeps the worker that held it last. Null also when that\nworker row was deleted.\n"
+        },
+        "resumed_from_run_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "API 3.5. The run this run resumed (its closed stages were carried over), or null."
         },
         "started_at": {
           "type": "string",
@@ -1245,6 +1284,7 @@ export const CONTRACT_SCHEMA = {
         "depends_on",
         "actions",
         "failed_attempts",
+        "infra_failures",
         "ordinal",
         "instruction_step_id",
         "origin_step_id",
@@ -1280,7 +1320,12 @@ export const CONTRACT_SCHEMA = {
         "failed_attempts": {
           "type": "integer",
           "minimum": 0,
-          "description": "Unsuccessful attempts counted against step_attempts"
+          "description": "Agent faults counted against step_attempts"
+        },
+        "infra_failures": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "API 3.5. Infrastructure faults counted against infra_attempts"
         },
         "ordinal": {
           "type": "integer",
@@ -2159,6 +2204,16 @@ export const CONTRACT_SCHEMA = {
         }
       }
     },
+    "request_resumeRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from_stage": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        }
+      }
+    },
     "request_updateSettings": {
       "$ref": "#/$defs/SettingsUpdate"
     },
@@ -2200,6 +2255,11 @@ export const CONTRACT_SCHEMA = {
       "properties": {
         "reason": {
           "$ref": "#/$defs/ReleaseReason"
+        },
+        "keep_hold": {
+          "type": "boolean",
+          "default": false,
+          "description": "API 3.5: true keeps the run held by this worker until its current hold lapses (no RUN_RELEASED\nevent), so the run folder this worker filled is used again; no other worker claims the run\nmeanwhile. The attempt is still cancelled without counting and its step is READY again.\n"
         }
       }
     },

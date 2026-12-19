@@ -11,6 +11,7 @@ import { readInput } from "../../handlers/engine/inputs.ts";
 import { releaseAttempt } from "../../handlers/engine/release.ts";
 import { runStatuses } from "../../handlers/engine/runStatuses.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
+import { resumeRun } from "../../handlers/resume.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
 import { listQuestions, listWorkers, searchRuns } from "../../handlers/monitoringReads.ts";
 import { getAttempt, getStageResult, getStep, getWorkflowVersion } from "../../handlers/runDrilldown.ts";
@@ -24,6 +25,7 @@ import {
   decodeSettingsUpdate,
   decodeTaskCreate,
   decodeTaskUpdate,
+  decodeResume,
   decodeUserRelease,
   decodeWorkerRelease,
 } from "../contract/requests.ts";
@@ -123,6 +125,11 @@ const ROUTES: Route[] = [
     method: "POST",
     pattern: /^\/runs\/([^/]+)\/release$/,
     run: user(async ({ deps, request, id }, caller) => json(200, await releaseRun(deps, caller, id, decodeUserRelease(await readOptionalJsonBody(request))))),
+  },
+  {
+    method: "POST",
+    pattern: /^\/runs\/([^/]+)\/resume$/,
+    run: user(async ({ deps, request, id }, caller) => json(200, await resumeRun(deps, caller, id, decodeResume(await readOptionalJsonBody(request))))),
   },
   // API 3.4 reads (protocol §14).
   {

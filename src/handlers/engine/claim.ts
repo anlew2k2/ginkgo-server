@@ -40,6 +40,7 @@ export interface ClaimView {
     workflow_slug: string;
     workflow_version: string;
     workflow_hash: string;
+    resumed_from_run_id: string | null;
   };
   step: ClaimStepView;
   limits: { max_plan_steps: number; replans_left: number; step_timeout_minutes: number };
@@ -85,6 +86,7 @@ async function claimStep(tx: Tx, run: RunRecord, steps: readonly StepRecord[], s
       workflow_slug: run.workflow_slug,
       workflow_version: run.workflow_version,
       workflow_hash: run.workflow_hash,
+      resumed_from_run_id: run.resumed_from_run_id,
     },
     step: {
       step_id: step.step_id,

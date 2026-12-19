@@ -5,10 +5,12 @@ import type {
   CompletionInput,
   NodeInput,
   ReleaseInput,
+  ResumeInput,
   SettingsUpdateInput,
   TaskCreateInput,
   TaskUpdateInput,
   UsageInput,
+  WorkerReleaseInput,
 } from "../../domain/requests.ts";
 import { FAILURE_CAUSES, OUTCOMES, PRIORITIES, TASK_SIZES, WORKER_MODES } from "../../domain/vocabulary.ts";
 import {
@@ -68,6 +70,7 @@ export function decodeSettingsUpdate(value: unknown): SettingsUpdateInput {
   return {
     version: asInteger(record["version"], "version"),
     step_attempts: asInteger(record["step_attempts"], "step_attempts"),
+    infra_attempts: record["infra_attempts"] === undefined ? null : asInteger(record["infra_attempts"], "infra_attempts"),
     max_plan_steps: asInteger(record["max_plan_steps"], "max_plan_steps"),
     max_replans: asInteger(record["max_replans"], "max_replans"),
     step_timeout_minutes: asInteger(record["step_timeout_minutes"], "step_timeout_minutes"),
@@ -85,9 +88,16 @@ export function decodeRunStatuses(value: unknown): string[] {
   return asStringArray(body("request_getRunStatuses", value)["run_ids"], "run_ids");
 }
 
-/** Body of POST /attempts/{id}/release: the worker's reason (NG4). */
-export function decodeWorkerRelease(value: unknown): string {
-  return asString(body("request_releaseAttempt", value)["reason"], "reason");
+/** Body of POST /attempts/{id}/release: the worker's reason (NG4) and, since API 3.5, whether it keeps the hold. */
+export function decodeWorkerRelease(value: unknown): WorkerReleaseInput {
+  const record = body("request_releaseAttempt", value);
+  return { reason: asString(record["reason"], "reason"), keep_hold: record["keep_hold"] === undefined ? false : asBoolean(record["keep_hold"], "keep_hold") };
+}
+
+/** Body of POST /runs/{id}/resume (API 3.5). An absent body is an empty object. */
+export function decodeResume(value: unknown): ResumeInput {
+  const record = body("request_resumeRun", value);
+  return { from_stage: record["from_stage"] === undefined ? null : asString(record["from_stage"], "from_stage") };
 }
 
 /** Body of POST /runs/{id}/release: an optional reason (NG4). An absent body is an empty object. */

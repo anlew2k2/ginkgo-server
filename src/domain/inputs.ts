@@ -58,6 +58,13 @@ export interface TranscriptEntry {
   step_id: string;
   body: string;
   answer: string | null;
+  /** True when the question was closed (its run ended or was cancelled) without an answer (R-12). */
+  closed?: boolean;
+}
+
+function answerText(entry: TranscriptEntry): string {
+  if (entry.answer !== null) return entry.answer;
+  return entry.closed === true ? "_Closed without an answer._" : "_Not answered yet._";
 }
 
 /** The questions of an earlier run of the same task (a restarted task, protocol §10). */
@@ -69,9 +76,7 @@ export interface EarlierRunTranscript {
 
 function renderEntries(entries: readonly TranscriptEntry[]): string {
   if (entries.length === 0) return "_None._\n";
-  return entries
-    .map((entry) => `## Question #${entry.number} — ${entry.step_id}\n\n${entry.body}\n\n### Answer\n\n${entry.answer ?? "_Not answered yet._"}\n`)
-    .join("\n");
+  return entries.map((entry) => `## Question #${entry.number} — ${entry.step_id}\n\n${entry.body}\n\n### Answer\n\n${answerText(entry)}\n`).join("\n");
 }
 
 /**

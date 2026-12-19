@@ -44,6 +44,7 @@ describe("MCP over /mcp", () => {
       "list_workers",
       "list_workflows",
       "release_run",
+      "resume_run",
       "search_runs",
       "start_task",
       "update_settings",

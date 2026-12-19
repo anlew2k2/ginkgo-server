@@ -54,9 +54,13 @@ Layers point downward only; `scripts/check-imports.ts` enforces directions and t
   network I/O: the workflow site is read before the transaction, webhooks after commit (`handlers/notifications.ts`).
 - Use database time (`clock_timestamp()`) for leases. Lease and hold expiry are lazy (claim, attempt endpoints, reads).
 - The server does no Git work and stores no repository, branch or commit (NG2). A worker may hold many runs
-  (`runs.worker_id`, a 1-hour hold renewed by its claim, heartbeat and complete, NG8, NG9) but runs at most two
-  attempts at once (checked at claim, after locking the worker row); a run has at most one RUNNING attempt (NG3,
-  unique index).
+  (`runs.worker_id`, a 1-hour hold renewed by its claim, heartbeat and complete, NG8, NG9); the server sets no limit on
+  a worker's concurrent attempts (its `worker.max_agents` is the only one); a run has at most one RUNNING attempt (NG3,
+  unique index). A worker release with `keep_hold` (API 3.5) keeps the hold until it lapses.
+- Status changes follow the state machines of protocol §3; a database trigger (migration 003) rejects any other, so a
+  new transition needs the trigger amended in a new migration.
+- Counted failures (API 3.5): `INVALID_OUTPUT`/`TIMEOUT` against `step_attempts`, `PROVIDER`/`HARNESS`/lapsed lease
+  against `infra_attempts`. Resume (protocol §15) creates a new run; never reopen a terminal run.
 - Errors that must still commit (a lapsed lease answers 409 after recording `LEASE_LOST`) go through
   `handlers/transaction.ts` (`committedError`); anything thrown rolls the transaction back.
 - `transitions` rows are written by triggers; `inTransaction(sql, cause, fn)` records the cause.

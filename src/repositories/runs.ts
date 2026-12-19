@@ -16,6 +16,8 @@ export interface NewRun {
   limits: LimitsInput;
   /** Initial status: RUNNING, WAITING_FOR_DEPS, or FAILED (FD4). */
   status?: RunStatus;
+  /** API 3.5: the run this one resumes (its closed stages are carried over). */
+  resumedFromRunId?: string | null;
   reason?: RunReason | null;
 }
 
@@ -24,10 +26,10 @@ export async function insertRun(db: Db, run: NewRun): Promise<RunRecord> {
   const reason = run.reason === undefined ? null : run.reason;
   const terminal = status === "DONE" || status === "FAILED" || status === "CANCELLED";
   const rows = await db<DbRow[]>`insert into runs (task_id, status, reason, workflow_slug, workflow_version, workflow_hash, stage_count,
-      step_attempts, max_plan_steps, max_replans, step_timeout_minutes, finished_at)
+      step_attempts, infra_attempts, max_plan_steps, max_replans, step_timeout_minutes, resumed_from_run_id, finished_at)
     values (${run.taskId}, ${status}, ${reason}, ${run.workflowSlug}, ${run.workflowVersion}, ${run.workflowHash}, ${run.stageCount},
-      ${run.limits.step_attempts}, ${run.limits.max_plan_steps}, ${run.limits.max_replans}, ${run.limits.step_timeout_minutes},
-      case when ${terminal}::boolean then clock_timestamp() else null end)
+      ${run.limits.step_attempts}, ${run.limits.infra_attempts}, ${run.limits.max_plan_steps}, ${run.limits.max_replans},
+      ${run.limits.step_timeout_minutes}, ${run.resumedFromRunId ?? null}, case when ${terminal}::boolean then clock_timestamp() else null end)
     returning *`;
   const row = rows[0];
   if (row === undefined) throw new Error("insert into runs returned no row");

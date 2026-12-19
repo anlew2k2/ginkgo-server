@@ -40,7 +40,8 @@ services:
       GINKGO_SERVER_COMMIT: ${GINKGO_SERVER_COMMIT:-dev}
       GINKGO_MCP_ALLOWED_ORIGINS: ${GINKGO_MCP_ALLOWED_ORIGINS:-}
     ports:
-      - "${SERVER_PORT:-3000}:3000"
+      # Loopback only by default (R-18); set SERVER_BIND=0.0.0.0 to reach it from other machines, behind TLS.
+      - "${SERVER_BIND:-127.0.0.1}:${SERVER_PORT:-3000}:3000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -52,7 +53,7 @@ services:
     volumes:
       - ${WORKFLOWS_DIR:-../ginkgo-workflows}:/usr/share/nginx/html:ro
     ports:
-      - "${WORKFLOWS_PORT:-4300}:80"
+      - "${SERVER_BIND:-127.0.0.1}:${WORKFLOWS_PORT:-4300}:80"
 
 volumes:
   pgdata:

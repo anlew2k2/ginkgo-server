@@ -3,6 +3,7 @@ import type { LimitsInput } from "../domain/requests.ts";
 
 export const DEFAULT_LIMITS: Readonly<LimitsInput> = {
   step_attempts: 2,
+  infra_attempts: 6,
   max_plan_steps: 50,
   max_replans: 20,
   step_timeout_minutes: 90,

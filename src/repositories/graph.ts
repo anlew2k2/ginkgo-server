@@ -8,6 +8,25 @@ export async function insertStage(db: Db, runId: string, stageIndex: number, sta
   await db`insert into stages (run_id, stage_index, stage_id, status) values (${runId}, ${stageIndex}, ${stageId}, 'RUNNING')`;
 }
 
+/**
+ * API 3.5 resume (R-8): copies the stages of `fromRunId` with index below `uptoIndex` into `toRunId`, with their
+ * status, stored result and original times. Only PASS and NO_OP stages are ever below the resume point.
+ */
+export async function carryStages(db: Db, fromRunId: string, toRunId: string, uptoIndex: number): Promise<void> {
+  await db`insert into stages (run_id, stage_index, stage_id, status, result_md, opened_at, closed_at)
+    select ${toRunId}, stage_index, stage_id, status, result_md, opened_at, closed_at from stages
+    where run_id = ${fromRunId} and stage_index < ${uptoIndex} and status in ('PASS', 'NO_OP')
+    order by stage_index`;
+}
+
+/** The number of stage rows of a run: the index of the next stage to open (stages open in order). */
+export async function countStages(db: Db, runId: string): Promise<number> {
+  const rows = await db<DbRow[]>`select count(*)::int as count from stages where run_id = ${runId}`;
+  const value = rows[0]?.["count"];
+  if (typeof value !== "number") throw new Error(`stage count of run ${runId} is missing`);
+  return value;
+}
+
 export async function listStages(db: Db, runId: string): Promise<StageRecord[]> {
   const rows = await db<DbRow[]>`select * from stages where run_id = ${runId} order by stage_index`;
   return rows.map(decodeStage);
@@ -68,6 +87,15 @@ export async function incrementFailedAttempts(db: Db, runId: string, stepId: str
     where run_id = ${runId} and step_id = ${stepId} returning failed_attempts`;
   const value = rows[0]?.["failed_attempts"];
   if (typeof value !== "number") throw new Error(`step ${stepId} has no failure counter`);
+  return value;
+}
+
+/** API 3.5: counts an infrastructure failure (PROVIDER, HARNESS, lapsed lease) and returns the new count. */
+export async function incrementInfraFailures(db: Db, runId: string, stepId: string): Promise<number> {
+  const rows = await db<DbRow[]>`update steps set infra_failures = infra_failures + 1, updated_at = clock_timestamp()
+    where run_id = ${runId} and step_id = ${stepId} returning infra_failures`;
+  const value = rows[0]?.["infra_failures"];
+  if (typeof value !== "number") throw new Error(`step ${stepId} has no infrastructure failure counter`);
   return value;
 }
 

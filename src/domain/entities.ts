@@ -55,6 +55,8 @@ export interface RunRecord {
   stage_count: number;
   limits: LimitsInput;
   replans_used: number;
+  /** API 3.5: the run this run resumed, or null. */
+  resumed_from_run_id: string | null;
   /** The worker holding the run (NG1, NG8); null until a claim and after a release (NG4, NG9). */
   worker_id: string | null;
   /** End of the hold (NG9); meaningful only while `worker_id` is set. */
@@ -87,6 +89,8 @@ export interface StepRecord {
   content: string | null;
   status: StepStatus;
   failed_attempts: number;
+  /** API 3.5: counted infrastructure failures (PROVIDER, HARNESS, lapsed lease). */
+  infra_failures: number;
   created_at: Date;
   updated_at: Date;
 }

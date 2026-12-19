@@ -14,6 +14,7 @@ export interface StepBody {
   depends_on: string[];
   actions: string[];
   failed_attempts: number;
+  infra_failures: number;
   ordinal: number;
   instruction_step_id: string | null;
   origin_step_id: string | null;
@@ -67,6 +68,7 @@ export function stepBody(step: StepRecord, derived: GraphDerivations): StepBody 
     depends_on: [...step.depends_on],
     actions: [...step.actions],
     failed_attempts: step.failed_attempts,
+    infra_failures: step.infra_failures,
     ordinal: step.ordinal,
     instruction_step_id: step.instruction_step_id,
     origin_step_id: derived.origins.get(step.step_id) ?? null,

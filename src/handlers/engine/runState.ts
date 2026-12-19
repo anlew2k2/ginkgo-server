@@ -5,7 +5,7 @@ import type { RunReason } from "../../domain/vocabulary.ts";
 import { findStage, type WorkflowIndex } from "../../domain/workflow.ts";
 import { countRunningAttempts } from "../../repositories/attempts.ts";
 import type { Db } from "../../repositories/db.ts";
-import { cancelOpenSteps, insertStage, insertSteps, listSteps, setStepStatus, stopRunningStage } from "../../repositories/graph.ts";
+import { cancelOpenSteps, countStages, insertStage, insertSteps, listSteps, setStepStatus, stopRunningStage } from "../../repositories/graph.ts";
 import { closeOpenQuestions, openQuestionsOfRun } from "../../repositories/questions.ts";
 import { workerNames } from "../../repositories/identity.ts";
 import { insertEvent, findActiveRunOfTask, lockRun, reserveOrdinals, setRunStatus, setRunWorker } from "../../repositories/runs.ts";
@@ -102,7 +102,8 @@ export async function reevaluateDependents(tx: Db, finishedTaskId: string, effec
       const version = await findWorkflowVersion(tx, locked.workflow_slug, locked.workflow_version);
       if (version === null) throw new Error(`workflow ${locked.workflow_slug}/${locked.workflow_version} of run ${locked.run_id} is not cached`);
       await setRunStatus(tx, locked.run_id, "RUNNING", null);
-      await openStage(tx, locked.run_id, version.index, 0);
+      // A resumed run (API 3.5) already carries the stages before its resume point.
+      await openStage(tx, locked.run_id, version.index, await countStages(tx, locked.run_id));
       await settleRun(tx, locked.run_id, effects);
     } else if (gate === "failed") {
       await failRun(tx, locked, "DEPENDENCY_FAILED", effects);

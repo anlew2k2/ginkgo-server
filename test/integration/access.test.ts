@@ -18,7 +18,7 @@ describe("authentication, tenancy, meta and routing", () => {
   it("serves /meta without a token", async () => {
     const meta = await h.call("GET", "/meta");
     expect(meta.status).toBe(200);
-    expect(meta.body).toEqual({ api_version: "3.4", server_commit: "test-commit", workflows_url: h.site.url });
+    expect(meta.body).toEqual({ api_version: "3.5", server_commit: "test-commit", workflows_url: h.site.url });
   });
 
   it("rejects missing, unknown and wrong-kind tokens with 401", async () => {
@@ -155,7 +155,15 @@ describe("tasks, settings and idempotency keys", () => {
     const user = await h.createUser("settings");
     const worker = await h.createWorker(user.userId, "settings-worker");
     const initial = await h.call("GET", "/settings", { token: user.token });
-    expect(initial.body).toEqual({ version: 1, step_attempts: 2, max_plan_steps: 50, max_replans: 20, step_timeout_minutes: 90, notify_webhook_url: null });
+    expect(initial.body).toEqual({
+      version: 1,
+      step_attempts: 2,
+      infra_attempts: 6,
+      max_plan_steps: 50,
+      max_replans: 20,
+      step_timeout_minutes: 90,
+      notify_webhook_url: null,
+    });
     const update = { ...initial.body, step_attempts: 4, max_replans: 1, notify_webhook_url: "https://hooks.example.com/x" };
     const saved = await h.call("PUT", "/settings", { token: user.token, body: update });
     expect(saved.body).toMatchObject({ version: 2, step_attempts: 4 });
@@ -177,7 +185,7 @@ describe("tasks, settings and idempotency keys", () => {
     await expect(h.db.sql`update settings set max_replans = 51 where user_id = ${user.userId}`).rejects.toThrow(/max_replans/);
     const { runId } = await startTask(h, user.token, "quick");
     const run = await h.call("GET", `/runs/${runId}`, { token: user.token });
-    expect(run.body.limits).toEqual({ step_attempts: 4, max_plan_steps: 50, max_replans: 1, step_timeout_minutes: 90 });
+    expect(run.body.limits).toEqual({ step_attempts: 4, infra_attempts: 6, max_plan_steps: 50, max_replans: 1, step_timeout_minutes: 90 });
     const work = await claimStep(h, worker.token, "only.synthesis");
     expect(work.limits).toEqual({ max_plan_steps: 50, replans_left: 1, step_timeout_minutes: 90 });
   });

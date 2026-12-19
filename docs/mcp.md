@@ -21,6 +21,7 @@ Any agent tool (Antigravity, Cursor, Codex, Claude Code, …) may act as the **M
 | `get_run` | `GET /runs/{run_id}` | `run_id` |
 | `get_run_result` | `GET /runs/{run_id}/result` | `run_id` |
 | `release_run` | `POST /runs/{run_id}/release` | `run_id`, `reason?` |
+| `resume_run` | `POST /runs/{run_id}/resume` | `run_id`, `from_stage?` |
 | `search_runs` | `GET /runs` | `status?`, `workflow?`, `workflow_version?`, `started_after?`, `started_before?`, `latest_only?`, `status_changed_after?`, `limit?`, `cursor?` |
 | `get_run_timeline` | `GET /runs/{run_id}/timeline` | `run_id`, `after?`, `limit?` |
 | `get_stage_result` | `GET /runs/{run_id}/stages/{stage_id}/result` | `run_id`, `stage_id` |

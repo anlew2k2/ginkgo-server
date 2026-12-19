@@ -123,7 +123,8 @@ describe("run holding and releases", () => {
     expect(await claim(h, other.token)).toBeNull();
     const detail = await runDetail(h, a.user.token, runId);
     expect(detail).toMatchObject({ status: "RUNNING", worker: { name: "lapse-worker" } });
-    expect(stepOf(detail, "only.synthesis")).toMatchObject({ status: "READY", failed_attempts: 1 });
+    // API 3.5: a lapsed lease is an infrastructure fault, not an agent fault.
+    expect(stepOf(detail, "only.synthesis")).toMatchObject({ status: "READY", failed_attempts: 0, infra_failures: 1 });
     expect(detail.attempts[0].status).toBe("LEASE_LOST");
     const again = await claimStep(h, a.worker.token, "only.synthesis");
     expect(again.run.run_id).toBe(runId);

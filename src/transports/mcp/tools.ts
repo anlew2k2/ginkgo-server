@@ -5,9 +5,10 @@ import { asRecord, asString, type UnknownRecord } from "../../lib/decode.ts";
 import { answerQuestions } from "../../handlers/answers.ts";
 import type { HandlerDeps, UserCaller } from "../../handlers/context.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
+import { resumeRun } from "../../handlers/resume.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
 import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
-import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate, decodeUserRelease } from "../contract/requests.ts";
+import { decodeAnswers, decodeResume, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate, decodeUserRelease } from "../contract/requests.ts";
 import { decodeTaskListQuery } from "../contract/queries.ts";
 import { CONTRACT_SCHEMA } from "../contract/schemas.generated.ts";
 import { toApiError } from "../contract/responses.ts";
@@ -210,6 +211,12 @@ export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
     "Return a run to the worker pool, e.g. when the worker holding it is gone; its running attempt is cancelled without counting (POST /runs/{run_id}/release).",
     objectSchema({ run_id: UUID_SCHEMA, reason: { type: "string", minLength: 1, maxLength: 2000 } }, ["run_id"]),
     async (args) => releaseRun(deps, user, asString(args["run_id"], "run_id"), decodeUserRelease(without(args, "run_id"))),
+  );
+  tool(
+    "resume_run",
+    "Resume the task's newest FAILED or CANCELLED run as a new run on the same workflow version: stages that closed are carried over and the run continues at the first stage that did not close, or at an earlier from_stage (POST /runs/{run_id}/resume).",
+    objectSchema({ run_id: UUID_SCHEMA, from_stage: { type: "string", pattern: "^[a-z][a-z0-9-]{0,31}$" } }, ["run_id"]),
+    async (args) => resumeRun(deps, user, asString(args["run_id"], "run_id"), decodeResume(without(args, "run_id"))),
   );
   registerReadTools(tool, deps, user);
   // The drill-down tools check their own arguments with the REST rules, so they answer REST Error bodies.

@@ -22,6 +22,7 @@ export function decodeSettings(row: DbRow): SettingsRecord {
   return {
     version: asInteger(row["version"], "settings.version"),
     step_attempts: asInteger(row["step_attempts"], "settings.step_attempts"),
+    infra_attempts: asInteger(row["infra_attempts"], "settings.infra_attempts"),
     max_plan_steps: asInteger(row["max_plan_steps"], "settings.max_plan_steps"),
     max_replans: asInteger(row["max_replans"], "settings.max_replans"),
     step_timeout_minutes: asInteger(row["step_timeout_minutes"], "settings.step_timeout_minutes"),
@@ -55,11 +56,13 @@ export function decodeRun(row: DbRow): RunRecord {
     stage_count: asInteger(row["stage_count"], "runs.stage_count"),
     limits: {
       step_attempts: asInteger(row["step_attempts"], "runs.step_attempts"),
+      infra_attempts: asInteger(row["infra_attempts"], "runs.infra_attempts"),
       max_plan_steps: asInteger(row["max_plan_steps"], "runs.max_plan_steps"),
       max_replans: asInteger(row["max_replans"], "runs.max_replans"),
       step_timeout_minutes: asInteger(row["step_timeout_minutes"], "runs.step_timeout_minutes"),
     },
     replans_used: asInteger(row["replans_used"], "runs.replans_used"),
+    resumed_from_run_id: asNullableString(row["resumed_from_run_id"], "runs.resumed_from_run_id"),
     worker_id: asNullableString(row["worker_id"], "runs.worker_id"),
     hold_expires_at: asNullableDate(row["hold_expires_at"], "runs.hold_expires_at"),
     started_at: asDate(row["started_at"], "runs.started_at"),
@@ -94,6 +97,7 @@ export function decodeStep(row: DbRow): StepRecord {
     content: asNullableString(row["content"], "steps.content"),
     status: asOneOf(row["status"], STEP_STATUSES, "steps.status"),
     failed_attempts: asInteger(row["failed_attempts"], "steps.failed_attempts"),
+    infra_failures: asInteger(row["infra_failures"], "steps.infra_failures"),
     created_at: asDate(row["created_at"], "steps.created_at"),
     updated_at: asDate(row["updated_at"], "steps.updated_at"),
   };

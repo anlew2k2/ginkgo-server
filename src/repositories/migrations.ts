@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { DbRow, Sql } from "./db.ts";
 
 /** The schema version this code expects. Bump it with every new migration file. */
-export const EXPECTED_SCHEMA_VERSION = 2;
+export const EXPECTED_SCHEMA_VERSION = 3;
 
 const MIGRATION_LOCK_KEY = 7_311_042_901;
 

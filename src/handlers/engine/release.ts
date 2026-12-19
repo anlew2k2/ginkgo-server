@@ -1,6 +1,7 @@
 // Releasing a run back to the pool (NG4, protocol §7): the running attempt, if any, becomes CANCELLED (not counted),
 // its step goes back to READY, and the run has no worker any more. Callers hold the run lock.
 import type { AttemptRecord, RunRecord } from "../../domain/entities.ts";
+import type { WorkerReleaseInput } from "../../domain/requests.ts";
 import { ApiError } from "../../domain/errors.ts";
 import { isTerminalRun } from "../../domain/vocabulary.ts";
 import { canonicalJson, sha256Hex } from "../../lib/hash.ts";
@@ -22,7 +23,14 @@ export type Release = { by: "worker"; worker_name: string; reason: string } | { 
  * a CANCELLING run), clears the run's worker and records RUN_RELEASED, then settles the run. A terminal run only gets
  * the attempt closed.
  */
-export async function releaseHeldRun(tx: Tx, run: RunRecord, running: AttemptRecord | null, release: Release, effects: Effects): Promise<void> {
+export async function releaseHeldRun(
+  tx: Tx,
+  run: RunRecord,
+  running: AttemptRecord | null,
+  release: Release,
+  effects: Effects,
+  keepHold = false,
+): Promise<void> {
   if (running !== null) {
     await closeAttempt(tx, running.attempt_id, { status: "CANCELLED", workflowVersion: null, failure: null, usage: null, resultMd: null });
     // The next attempt of the step reads who released it and why in attempts.md (protocol §10).
@@ -33,6 +41,12 @@ export async function releaseHeldRun(tx: Tx, run: RunRecord, running: AttemptRec
     }
   }
   if (isTerminalRun(run.status)) return;
+  if (keepHold) {
+    // R-6 (API 3.5): the worker keeps the run until its current hold lapses, so the run folder it filled stays in use;
+    // no other worker can claim the run meanwhile, and the lapsed hold returns it to the pool (RUN_RELEASED by lease).
+    await settleRun(tx, run.run_id, effects);
+    return;
+  }
   await setRunWorker(tx, run.run_id, null);
   await insertEvent(tx, run.run_id, "RUN_RELEASED", { ...release });
   await settleRun(tx, run.run_id, effects);
@@ -43,8 +57,10 @@ export async function releaseHeldRun(tx: Tx, run: RunRecord, running: AttemptRec
  * (404, 409 LEASE_LOST, replay or 409 ATTEMPT_CLOSED, lapsed lease); the response is stored, so resending the same
  * body returns it again.
  */
-export async function releaseAttempt(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, reason: string): Promise<CompletionAck> {
-  const requestHash = sha256Hex(canonicalJson({ release: { reason } }));
+export async function releaseAttempt(deps: HandlerDeps, worker: WorkerCaller, attemptId: string, input: WorkerReleaseInput): Promise<CompletionAck> {
+  const { reason, keep_hold: keepHold } = input;
+  // A 3.4 body (no keep_hold) keeps its 3.4 hash, so its replay still matches.
+  const requestHash = sha256Hex(canonicalJson({ release: keepHold ? { reason, keep_hold: true } : { reason } }));
   return transact(deps, "release", async (tx, effects) => {
     const locked = await lockOwnedAttempt(tx, worker, attemptId);
     const { run, attempt } = locked;
@@ -55,7 +71,7 @@ export async function releaseAttempt(deps: HandlerDeps, worker: WorkerCaller, at
     }
     const lost = await checkLease(tx, locked, effects);
     if (lost !== null) return committedError(lost);
-    await releaseHeldRun(tx, run, attempt, { by: "worker", worker_name: worker.name, reason }, effects);
+    await releaseHeldRun(tx, run, attempt, { by: "worker", worker_name: worker.name, reason }, effects, keepHold);
     const after = await lockRun(tx, run.run_id);
     const step = await findStep(tx, run.run_id, attempt.step_id);
     if (after === null || step === null) throw new Error(`run ${run.run_id} vanished`);

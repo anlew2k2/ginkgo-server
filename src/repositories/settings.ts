@@ -6,8 +6,9 @@ import { decodeSettings } from "./rows.ts";
 
 /** Reads the settings row, creating it with `defaults` at version 1 when it does not exist yet. */
 export async function ensureSettings(db: Db, userId: string, defaults: LimitsInput): Promise<SettingsRecord> {
-  await db`insert into settings (user_id, version, step_attempts, max_plan_steps, max_replans, step_timeout_minutes)
-    values (${userId}, 1, ${defaults.step_attempts}, ${defaults.max_plan_steps}, ${defaults.max_replans}, ${defaults.step_timeout_minutes})
+  await db`insert into settings (user_id, version, step_attempts, infra_attempts, max_plan_steps, max_replans, step_timeout_minutes)
+    values (${userId}, 1, ${defaults.step_attempts}, ${defaults.infra_attempts}, ${defaults.max_plan_steps}, ${defaults.max_replans},
+      ${defaults.step_timeout_minutes})
     on conflict (user_id) do nothing`;
   const rows = await db<DbRow[]>`select * from settings where user_id = ${userId}`;
   const row = rows[0];
@@ -20,6 +21,7 @@ export async function updateSettings(db: Db, userId: string, input: SettingsUpda
   const rows = await db<DbRow[]>`update settings set
       version = version + 1,
       step_attempts = ${input.step_attempts},
+      infra_attempts = coalesce(${input.infra_attempts}::int, infra_attempts),
       max_plan_steps = ${input.max_plan_steps},
       max_replans = ${input.max_replans},
       step_timeout_minutes = ${input.step_timeout_minutes},

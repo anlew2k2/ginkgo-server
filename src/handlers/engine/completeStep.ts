@@ -1,8 +1,9 @@
 // Applying a completion to an active run (protocol §6, §8). Callers hold the run and attempt locks.
 import { checkNodes } from "../../domain/completion.ts";
+import { invalidRequest, invalidState } from "../../domain/errors.ts";
 import type { AttemptRecord, RunRecord, StepRecord } from "../../domain/entities.ts";
 import type { CompletionInput, NodeInput } from "../../domain/requests.ts";
-import type { StepSource } from "../../domain/vocabulary.ts";
+import { budgetOf, type StepSource } from "../../domain/vocabulary.ts";
 import { declaredSynthesis, findStage, type WorkflowIndex } from "../../domain/workflow.ts";
 import type { Tx } from "../../repositories/db.ts";
 import { closeStage, insertSteps, listSteps, setStepStatus } from "../../repositories/graph.ts";
@@ -25,6 +26,11 @@ interface StepApply {
 
 async function addNodes(apply: StepApply, index: WorkflowIndex, nodes: readonly NodeInput[], source: StepSource): Promise<void> {
   const { tx, run, step } = apply;
+  // R-9 (API 3.5): the server enforces the plan budget the claim announced, so a worker that skips its own check cannot
+  // grow a run without bound.
+  if (nodes.length > run.limits.max_plan_steps) {
+    throw invalidRequest(`a completion may add at most max_plan_steps (${run.limits.max_plan_steps}) nodes; it has ${nodes.length}`);
+  }
   const stage = findStage(index, step.stage_index);
   const steps = await listSteps(tx, run.run_id);
   checkNodes(nodes, {
@@ -55,6 +61,10 @@ async function addNodes(apply: StepApply, index: WorkflowIndex, nodes: readonly 
 
 /** Replan (O7): nodes with source REPLAN, then a new synthesis `<stage>.<synthesis>-<r>`. */
 async function replan(apply: StepApply, index: WorkflowIndex, nodes: readonly NodeInput[]): Promise<void> {
+  // R-9 (API 3.5): the replan budget of the run (`replans_left` in the claim) is enforced here too.
+  if (apply.run.replans_used >= apply.run.limits.max_replans) {
+    throw invalidState(`the run has used its ${apply.run.limits.max_replans} replans (max_replans)`);
+  }
   await addNodes(apply, index, nodes, "REPLAN");
   const stage = findStage(index, apply.step.stage_index);
   const synthesis = declaredSynthesis(stage);
@@ -134,7 +144,8 @@ export async function applyStepOutcome(apply: StepApply): Promise<number | null>
         await failRun(tx, run, "STEP_BLOCKED", effects, body.result_md);
         return null;
       }
-      await countStepFailure(tx, run, step, effects);
+      if (body.failure === null) throw new Error("a FAILED completion without a failure passed the shape rules");
+      await countStepFailure(tx, run, step, budgetOf(body.failure.cause), effects);
       return null;
     case "CANCELLED":
       await setStepStatus(tx, run.run_id, [step.step_id], "READY");

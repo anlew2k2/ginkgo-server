@@ -1,7 +1,7 @@
 // HITL questions (O6): numbered per task, one per NEEDS_HUMAN attempt.
 import type { QuestionRecord } from "../domain/entities.ts";
 import { RUN_STATUSES, type RunStatus } from "../domain/vocabulary.ts";
-import { asOneOf, asString } from "../lib/decode.ts";
+import { asNullableDate, asOneOf, asString } from "../lib/decode.ts";
 import type { Db, DbRow } from "./db.ts";
 import { decodeQuestion } from "./rows.ts";
 
@@ -54,4 +54,26 @@ export async function lockQuestion(db: Db, taskId: string, number: number): Prom
 export async function answerQuestion(db: Db, taskId: string, number: number, text: string): Promise<void> {
   await db`update questions set answer = ${text}, answered_at = clock_timestamp(), closed_at = clock_timestamp()
     where task_id = ${taskId} and number = ${number}`;
+}
+
+/** A question with everything listQuestions shows (API 3.4): who asked it and when it was answered. */
+export interface QuestionHistoryRow {
+  question: QuestionRecord;
+  attempt_id: string;
+  answered_at: Date | null;
+}
+
+/** Questions of a task (optionally of one of its runs) after `afterNumber`, by number; at most `limit`. */
+export async function questionHistory(
+  db: Db,
+  query: { taskId: string; runId: string | null; afterNumber: number; limit: number },
+): Promise<QuestionHistoryRow[]> {
+  const rows = await db<DbRow[]>`select * from questions
+    where task_id = ${query.taskId} and (${query.runId}::uuid is null or run_id = ${query.runId}::uuid) and number > ${query.afterNumber}
+    order by number limit ${query.limit}`;
+  return rows.map((row) => ({
+    question: decodeQuestion(row),
+    attempt_id: asString(row["attempt_id"], "questions.attempt_id"),
+    answered_at: asNullableDate(row["answered_at"], "questions.answered_at"),
+  }));
 }

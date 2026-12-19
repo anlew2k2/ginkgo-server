@@ -1,5 +1,5 @@
 // MCP tools (docs/mcp.md): each maps one user operation and calls the same handler as REST.
-import { fromJsonSchema, McpServer, type CallToolResult, type JsonSchemaType } from "@modelcontextprotocol/server";
+import { fromJsonSchema, McpServer, type CallToolResult, type JsonSchemaType, type StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { invalidRequest } from "../../domain/errors.ts";
 import { asRecord, asString, type UnknownRecord } from "../../lib/decode.ts";
 import { answerQuestions } from "../../handlers/answers.ts";
@@ -11,6 +11,7 @@ import { decodeAnswers, decodeSettingsUpdate, decodeTaskCreate, decodeTaskUpdate
 import { decodeTaskListQuery } from "../contract/queries.ts";
 import { CONTRACT_SCHEMA } from "../contract/schemas.generated.ts";
 import { toApiError } from "../contract/responses.ts";
+import { validateSchema } from "../contract/validate.ts";
 import { registerReadTools } from "./readTools.ts";
 
 const UUID_SCHEMA = { type: "string", format: "uuid" } as const;
@@ -48,15 +49,43 @@ function optionalString(record: UnknownRecord, key: string): string | null {
   return record[key] === undefined ? null : asString(record[key], key);
 }
 
+/**
+ * The advertised schema with an SDK-side check that accepts every value. The SDK otherwise rejects a schema failure
+ * with a plain-text error before the tool runs; tools registered with `validatesArguments` check their arguments
+ * against the same schema themselves and answer the structured INVALID_REQUEST of their REST operation.
+ */
+function selfValidated(schema: JsonSchemaType): StandardSchemaWithJSON {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "ginkgo",
+      jsonSchema: { input: () => schema, output: () => schema },
+      validate: (value: unknown) => ({ value }),
+    },
+  };
+}
+
 const WORKFLOW_HINT = "`workflow` is required: a slug from list_workflows.";
 
 /** Builds a fresh stateless MCP server for one request of an authenticated user (S3). */
 export function buildMcpServer(deps: HandlerDeps, user: UserCaller): McpServer {
   const server = new McpServer({ name: "ginkgo", version: "1.0.0" });
   const settingsSchema = CONTRACT_SCHEMA.$defs.SettingsUpdate;
-  const tool = (name: string, description: string, schema: JsonSchemaType, run: (args: UnknownRecord) => Promise<unknown>): void => {
-    server.registerTool(name, { description, inputSchema: fromJsonSchema(schema) }, async (args: unknown) =>
-      call(async () => run(asRecord(args ?? {}, "arguments"))),
+  const tool = (
+    name: string,
+    description: string,
+    schema: JsonSchemaType,
+    run: (args: UnknownRecord) => Promise<unknown>,
+    options?: { validatesArguments: boolean },
+  ): void => {
+    const validatesArguments = options?.validatesArguments === true;
+    const inputSchema = validatesArguments ? selfValidated(schema) : fromJsonSchema(schema);
+    server.registerTool(name, { description, inputSchema }, async (args: unknown) =>
+      call(async () => {
+        // The advertised schema, checked here so a failure is the structured INVALID_REQUEST of the REST operation.
+        if (validatesArguments) validateSchema(`mcp_${name}`, schema, args ?? {}, "arguments");
+        return run(asRecord(args ?? {}, "arguments"));
+      }),
     );
   };
   const empty = objectSchema({}, []);

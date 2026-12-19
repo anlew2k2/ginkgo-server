@@ -12,7 +12,8 @@ import { releaseAttempt } from "../../handlers/engine/release.ts";
 import { runStatuses } from "../../handlers/engine/runStatuses.ts";
 import { cancelTask, getRun, getRunResult, listRuns, releaseRun, startTask } from "../../handlers/runs.ts";
 import { getSettings, putSettings } from "../../handlers/settings.ts";
-import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion, listQuestions, listWorkers, searchRuns } from "../../handlers/readStubs.ts";
+import { listQuestions, listWorkers, searchRuns } from "../../handlers/monitoringReads.ts";
+import { getAttempt, getRunTimeline, getStageResult, getStep, getWorkflowVersion } from "../../handlers/readStubs.ts";
 import { createTask, getBreakdownGuide, getTask, listTasks, listWorkflows, updateTaskFields } from "../../handlers/tasks.ts";
 import {
   decodeAnswers,
@@ -25,6 +26,7 @@ import {
   decodeUserRelease,
   decodeWorkerRelease,
 } from "../contract/requests.ts";
+import { decodeQuestionListQuery, decodeRunSearchQuery, questionListParams, runSearchParams } from "../contract/monitoringQueries.ts";
 import { decodeTaskListQuery, taskListParams } from "../contract/queries.ts";
 import { matchesContract, validateContract } from "../contract/validate.ts";
 import { json } from "../contract/responses.ts";
@@ -127,7 +129,11 @@ const ROUTES: Route[] = [
     run: user(async ({ deps, request, id }, caller) => json(200, await releaseRun(deps, caller, id, decodeUserRelease(await readOptionalJsonBody(request))))),
   },
   // API 3.4 reads (protocol §14): 501 NOT_IMPLEMENTED after authentication, path validation and ownership.
-  { method: "GET", pattern: /^\/runs$/, run: user(async ({ deps }, caller) => json(200, await searchRuns(deps, caller))) },
+  {
+    method: "GET",
+    pattern: /^\/runs$/,
+    run: user(async ({ deps, url }, caller) => json(200, await searchRuns(deps, caller, decodeRunSearchQuery(runSearchParams(url.searchParams))))),
+  },
   { method: "GET", pattern: /^\/runs\/([^/]+)\/timeline$/, run: user(async ({ deps, id }, caller) => json(200, await getRunTimeline(deps, caller, id))) },
   {
     method: "GET",
@@ -142,7 +148,13 @@ const ROUTES: Route[] = [
     run: user(async ({ deps, params }, caller) => json(200, await getStep(deps, caller, params[0] ?? "", params[1] ?? ""))),
   },
   { method: "GET", pattern: /^\/attempts\/([^/]+)$/, run: user(async ({ deps, id }, caller) => json(200, await getAttempt(deps, caller, id))) },
-  { method: "GET", pattern: /^\/tasks\/([^/]+)\/questions$/, run: user(async ({ deps, id }, caller) => json(200, await listQuestions(deps, caller, id))) },
+  {
+    method: "GET",
+    pattern: /^\/tasks\/([^/]+)\/questions$/,
+    run: user(async ({ deps, id, url }, caller) =>
+      json(200, await listQuestions(deps, caller, id, decodeQuestionListQuery(questionListParams(url.searchParams)))),
+    ),
+  },
   { method: "GET", pattern: /^\/workers$/, run: user(async ({ deps }, caller) => json(200, await listWorkers(deps, caller))) },
   {
     method: "GET",
